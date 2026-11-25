@@ -6,7 +6,7 @@
 #include "Abilities/Tasks/AbilityTask_WaitGameplayEvent.h"
 #include "Abilities/Tasks/AbilityTask_WaitInputRelease.h"
 #include "GAS_Project/MyTags.h"
-#include "GAS_Project/ACharacter/LeeTargetLockComponent.h"
+#include "GAS_Project/LeeLogChannels.h"
 #include "GAS_Project/_Souls/Abilities/LeeSoulsStatSet.h"
 
 // 생성자 — Hold형 입력 정책 + 태그/그룹 설정
@@ -117,58 +117,63 @@ void ULeeGameplayAbility_Guard::EndAbility(
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
 }
 
-// 일반 가드 피격 — 플린치 몽타주 재생(스탠스별 섹션 분기), 가드는 유지
+// 일반 가드 피격 — 플린치 몽타주를 고정 섹션(GuardHitSection)으로 재생, 가드는 유지
+// 26.11.26 수정 - 락온 스탠스 분기 제거, 항상 같은 섹션
 void ULeeGameplayAbility_Guard::OnGuardHitEventReceived(FGameplayEventData /*Payload*/)
 {
-	PlayGuardMontageWithStance(GuardFlinchMontage);
+	PlayGuardMontage(GuardFlinchMontage, GuardHitSection);
 }
 
-// 퍼펙트 가드 — 패리 몽타주 재생(스탠스별 섹션 분기) + 반격 윈도우 GE 적용 (공격자 처리는 DefenseComponent 담당)
+// 퍼펙트 가드 — 패리 몽타주(연속 성공 시 섹션 번갈이) + 반격 윈도우 GE 적용 (공격자 처리는 DefenseComponent 담당)
+// 26.11.26 수정 - 락온 스탠스 분기 대신 PickParrySection()으로 섹션 선택
 void ULeeGameplayAbility_Guard::OnPerfectGuardEventReceived(FGameplayEventData /*Payload*/)
 {
-	PlayGuardMontageWithStance(GuardParryMontage);
+	PlayGuardMontage(GuardParryMontage, PickParrySection());
 
 	// 반격 윈도우는 가드 종료 후에도 남아야 하므로 핸들을 보관하지 않는다 (Duration 만료에 맡김)
 	ApplyDurationEffect(CounterWindowEffect, CounterWindowDuration);
 }
 
-// 가드 스탠스(왼발 뒤/오른발 뒤)에 맞는 섹션 이름을 고른다.
-// bUseStanceSection이 false인 무기(스탠스 구분 없음)는 조회 없이 처음부터 재생한다.
-// 판정값은 ULeeTargetLockComponent가 소유 — ABP가 고르는 가드 포즈와 동일 소스라 절대 어긋나지 않는다
-FName ULeeGameplayAbility_Guard::SelectStanceSection(const UAnimMontage* Montage) const
+// 26.11.26 추가 - 퍼펙트 가드 섹션 선택.
+// 이전 성공 뒤 ParryComboResetTime 안이면 다음 섹션, 넘었으면 첫 섹션부터 시작한다.
+// 번호·시각은 활성화 때 지우지 않는다 — 퍼펙트 가드는 공격마다 가드를 뗐다 누르므로 뗐다 눌러도 이어져야 한다
+FName ULeeGameplayAbility_Guard::PickParrySection()
 {
-	if (!Montage || !bUseStanceSection)
+	if (ParrySections.Num() == 0)
 	{
 		return NAME_None;
 	}
 
-	const AActor* Avatar = GetAvatarActorFromActorInfo();
-	const ULeeTargetLockComponent* LockComp = ULeeTargetLockComponent::FindTargetLockComponent(Avatar);
-	const bool bLeftFootBack = LockComp && LockComp->IsGuardLeftFootBack();
-
-	const FName Desired = bLeftFootBack ? StanceLeftFootSection : StanceRightFootSection;
-
-	// 섹션이 아직 안 만들어진 몽타주여도 가드는 계속 유지되어야 하므로, 어빌리티를 끊지 않고 처음부터 재생한다
-	if (Montage->GetSectionIndex(Desired) == INDEX_NONE)
+	const UWorld* World = GetWorld();
+	const float Now = World ? World->GetTimeSeconds() : 0.0f;
+	if (Now - LastParryTime > ParryComboResetTime)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[LeeGA_Guard] %s에 Section [%s]이 없습니다. 처음부터 재생합니다."),
-			*Montage->GetName(), *Desired.ToString());
-		return NAME_None;
+		NextParrySectionIndex = 0;
 	}
-	return Desired;
+	LastParryTime = Now;
+
+	const FName Section = ParrySections[NextParrySectionIndex % ParrySections.Num()];
+	NextParrySectionIndex = (NextParrySectionIndex + 1) % ParrySections.Num();
+
+	UE_LOG(LogLee, Log, TEXT("[Guard] 퍼펙트 가드 섹션 = %s (%s)"),
+		*Section.ToString(), GetActorInfo().IsNetAuthority() ? TEXT("Server") : TEXT("Client"));
+	return Section;
 }
 
-// 몽타주 재생 공통 헬퍼 — 플린치/패리가 동일한 스탠스 섹션 규약을 공유한다
-void ULeeGameplayAbility_Guard::PlayGuardMontageWithStance(UAnimMontage* Montage)
+// 26.11.26 추가 - 몽타주 재생 공통 헬퍼 (플린치/패리 공용).
+// 섹션이 없는 몽타주(Enemy 가드처럼 Default 하나뿐)는 경고 없이 처음부터 재생한다
+void ULeeGameplayAbility_Guard::PlayGuardMontage(UAnimMontage* Montage, FName Section)
 {
 	if (!Montage)
 	{
 		return;
 	}
 
+	const FName StartSection = (Montage->GetSectionIndex(Section) != INDEX_NONE) ? Section : NAME_None;
+
 	UAbilityTask_PlayMontageAndWait* MontageTask =
 		UAbilityTask_PlayMontageAndWait::CreatePlayMontageAndWaitProxy(
-			this, NAME_None, Montage, /*PlayRate*/1.0f, SelectStanceSection(Montage));
+			this, NAME_None, Montage, /*PlayRate*/1.0f, StartSection);
 	MontageTask->ReadyForActivation();
 }
 
