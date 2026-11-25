@@ -8,7 +8,6 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GAS_Project/ACharacter/LeePawnExtensionComponent.h"
-#include "GAS_Project/ACharacter/LeeTargetLockComponent.h"
 #include "GAS_Project/AAbilitySystem/LeeAbilitySystemComponent.h"
 
 void ULeeAnimInstance::NativeInitializeAnimation()
@@ -54,14 +53,11 @@ void ULeeAnimInstance::InitializeWithAbilitySystem(class UAbilitySystemComponent
 	GameplayTagPropertyMap.Initialize(this, ASC);
 }
 
-// 매 프레임 게임 스레드 갱신 — 락온 스탠스·공중 여부를 레이어/상태 머신이 읽을 수 있게 미러링
+// 매 프레임 게임 스레드 갱신 — 공중 여부를 레이어/상태 머신이 읽을 수 있게 미러링
+// 26.11.26 수정 - 락온 기준 가드 스탠스(GuardLeftFootBack) 미러 제거 (발 방향 가드 폐기)
 void ULeeAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
-
-	const ULeeTargetLockComponent* LockComp =
-		ULeeTargetLockComponent::FindTargetLockComponent(GetOwningActor());
-	GuardLeftFootBack = LockComp ? LockComp->IsGuardLeftFootBack() : false;
 
 	// 26.11.26 추가 - 공중 여부 (Thread-safe 함수에서 컴포넌트에 접근할 수 없으므로 여기서 미리 담아 둔다)
 	const ACharacter* Character = Cast<ACharacter>(GetOwningActor());
