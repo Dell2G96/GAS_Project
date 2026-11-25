@@ -74,7 +74,7 @@ private:
 	/** 26.11.26 추가 - 퍼펙트 가드 섹션 선택. ParryComboResetTime 안의 연속 성공이면 다음 섹션, 아니면 첫 섹션 */
 	FName PickParrySection();
 
-	/** 26.11.26 추가 - 몽타주 재생 공통 헬퍼 (플린치/패리 공용). 몽타주에 섹션이 없으면 처음부터 재생 */
+	/** 26.11.26 추가 - 몽타주 재생 공통 헬퍼 (플린치/패리 공용). 몽타주에 섹션이 없으면 처음부터 재생, 가드를 떼도 끝까지 재생 */
 	void PlayGuardMontage(UAnimMontage* Montage, FName Section);
 
 	/** 퍼펙트 가드 윈도우 GE 핸들 — EndAbility에서 반드시 제거*/

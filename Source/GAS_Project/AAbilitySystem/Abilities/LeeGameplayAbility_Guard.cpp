@@ -161,7 +161,9 @@ FName ULeeGameplayAbility_Guard::PickParrySection()
 }
 
 // 26.11.26 추가 - 몽타주 재생 공통 헬퍼 (플린치/패리 공용).
-// 섹션이 없는 몽타주(Enemy 가드처럼 Default 하나뿐)는 경고 없이 처음부터 재생한다
+// 섹션이 없는 몽타주(Enemy 가드처럼 Default 하나뿐)는 경고 없이 처음부터 재생한다.
+// 26.11.26 수정 - 가드를 떼도(EndAbility) 몽타주를 끝까지 재생한다 (bStopWhenAbilityEnds=false).
+//  공격·회피·피격 리액션은 자기 몽타주로 덮어써서 자연스럽게 끊는다
 void ULeeGameplayAbility_Guard::PlayGuardMontage(UAnimMontage* Montage, FName Section)
 {
 	if (!Montage)
@@ -173,7 +175,7 @@ void ULeeGameplayAbility_Guard::PlayGuardMontage(UAnimMontage* Montage, FName Se
 
 	UAbilityTask_PlayMontageAndWait* MontageTask =
 		UAbilityTask_PlayMontageAndWait::CreatePlayMontageAndWaitProxy(
-			this, NAME_None, Montage, /*PlayRate*/1.0f, StartSection);
+			this, NAME_None, Montage, /*PlayRate*/1.0f, StartSection, /*bStopWhenAbilityEnds*/false);
 	MontageTask->ReadyForActivation();
 }
 
