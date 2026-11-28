@@ -8,7 +8,9 @@
 #include "LeeHeroComponent.h"
 #include "LeePawnExtensionComponent.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimInstance.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "GAS_Project/AUI/LeeReviveGaugeWidget.h"
 #include "GAS_Project/LeeLogChannels.h"
@@ -583,6 +585,34 @@ void ALeeCharacter::OnDeathFinished(AActor* OwningActor)
 void ALeeCharacter::MulticastStartDeathFade_Implementation(float FadeDuration)
 {
 	K2_OnDeathFadeStarted(FadeDuration);
+}
+
+// 26.11.29 추가 - 서버 → 모든 머신: 메시를 래그돌로 전환 (공중이면 떨어지고, 누워 있으면 그 자리에서 힘이 풀린다).
+// 피직스 에셋이 없으면 아무것도 하지 않는다. 각 화면이 따로 계산하므로 시체 위치는 화면마다 조금 다를 수 있다 (곧 디졸브로 사라짐)
+void ALeeCharacter::MulticastStartRagdoll_Implementation()
+{
+	USkeletalMeshComponent* MeshComp = GetMesh();
+	if (!MeshComp || !MeshComp->GetPhysicsAsset())
+	{
+		UE_LOG(LogLee, Warning, TEXT("[Ragdoll] %s 메시에 피직스 에셋이 없어 래그돌을 켜지 않습니다."), *GetName());
+		return;
+	}
+
+	// 재생 중인 몽타주(공중 피격·기상 등)를 멈추고 물리로 넘긴다
+	if (UAnimInstance* AnimInstance = MeshComp->GetAnimInstance())
+	{
+		AnimInstance->StopAllMontages(0.0f);
+	}
+
+	MeshComp->SetCollisionProfileName(TEXT("Ragdoll"));
+	MeshComp->SetAllBodiesSimulatePhysics(true);
+	MeshComp->SetSimulatePhysics(true);
+	MeshComp->WakeAllRigidBodies();
+	MeshComp->bBlendPhysics = true;
+
+	// 26.11.29 추가 - 캡슐 충돌·이동도 모든 머신에서 끈다. 사망 처리(OnDeathStarted)는 서버에서만 캡슐을 꺼서,
+	// 게스트 화면에는 메시만 떨어지고 보이지 않는 캡슐이 공중 사망 위치에 디졸브 끝까지 남았다 (서버에서는 두 번째 호출이라 영향 없음)
+	DisableMovementAndCollision();
 }
 
 void ALeeCharacter::DisableMovementAndCollision()

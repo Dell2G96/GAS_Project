@@ -89,6 +89,10 @@ public:
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastStartDeathFade(float FadeDuration);
 
+	// 26.11.29 추가 - 서버의 Death 어빌리티가 호출 (띄워진 상태에서 사망). 모든 머신에서 메시를 래그돌로 바꾼다
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastStartRagdoll();
+
 	// 26.11.03 수정 - protected → public. 세이브 포인트 리셋이 Controller를 떼기 전에 BP OnDeathFinished(인벤토리 정리)까지 즉시 실행하기 위해 호출
 	void DestroyDueToDeath();
 

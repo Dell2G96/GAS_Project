@@ -45,6 +45,9 @@ void ULeeGameplayAbility_Death::ActivateAbility(const FGameplayAbilitySpecHandle
 	// 26.11.26 추가 - [진단] 사망 시 공격 등 다른 어빌리티가 실제로 취소되는지 (공격 중 사망 시 사망 몽타주 미재생 추적)
 	const bool bWasAttacking = LeeASC->HasMatchingGameplayTag(MyTags::Souls::Status_Attack_Attacking);
 
+	// 26.11.29 추가 - 띄워진 상태(공중·누움·기상)였는지 — 아래 CancelAbilities가 Airborne 어빌리티를 끝내며 태그를 떼므로 먼저 기억한다
+	const bool bWasAirborne = LeeASC->HasMatchingGameplayTag(MyTags::Souls::Status_Airborne);
+
 	LeeASC->CancelAbilities(nullptr, &AbilityTypesToIgnore, this);
 
 	UE_LOG(LogLee, Log, TEXT("[DeathDiag] %s Death 활성화 (%s) 공격 중이었음=%d → 취소 후 공격 중=%d"),
@@ -78,6 +81,18 @@ void ULeeGameplayAbility_Death::ActivateAbility(const FGameplayAbilitySpecHandle
 	if (LeeASC->HasMatchingGameplayTag(MyTags::Souls::Status_Finisher_Victim))
 	{
 		MontageLength = ULeeGameplayAbility_FinisherVictim::HoldDownedPose(LeeASC);
+	}
+	// 26.11.29 추가 - 띄워진 상태에서 죽으면 사망 몽타주(서 있는 자세에서 시작) 대신 래그돌 → 기존처럼 대기 후 디졸브
+	else if (bWasAirborne)
+	{
+		if (ALeeCharacter* LeeCharacter = Cast<ALeeCharacter>(GetAvatarActorFromActorInfo()))
+		{
+			if (HasAuthority(&ActivationInfo))
+			{
+				LeeCharacter->MulticastStartRagdoll();
+			}
+		}
+		MontageLength = 0.0f;
 	}
 	else
 	{
