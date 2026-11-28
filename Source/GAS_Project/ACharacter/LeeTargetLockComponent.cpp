@@ -232,6 +232,7 @@ void ULeeTargetLockComponent::BreakLock()
 	SetComponentTickEnabled(false);
 }
 
+// 화면상 현재 타겟의 좌/우에 있는 후보 중 플레이어와 수평 거리가 가장 가까운 적으로 락온 대상을 바꾼다
 bool ULeeTargetLockComponent::SwitchTarget(bool bWantRight)
 {
 	if (!IsLocked() || SwitchCooldownRemaining > 0.0f)
@@ -260,8 +261,10 @@ bool ULeeTargetLockComponent::SwitchTarget(bool bWantRight)
 		return false;
 	}
 
+	// 좌/우 판정은 화면 기준(현재 타겟보다 왼쪽/오른쪽), 선택은 플레이어와 수평 거리가 가장 가까운 적
+	const FVector PlayerLocation = OwnerPawn->GetActorLocation();
 	AActor* Best = nullptr;
-	float BestDelta = TNumericLimits<float>::Max();
+	float BestDistSq = TNumericLimits<float>::Max();
 
 	for (AActor* Candidate : Candidates)
 	{
@@ -277,10 +280,10 @@ bool ULeeTargetLockComponent::SwitchTarget(bool bWantRight)
 			continue;
 		}
 
-		const float AbsDelta = FMath::Abs(DeltaX);
-		if (AbsDelta < BestDelta)
+		const float DistSq = FVector::DistSquared2D(PlayerLocation, Candidate->GetActorLocation());
+		if (DistSq < BestDistSq)
 		{
-			BestDelta = AbsDelta;
+			BestDistSq = DistSq;
 			Best = Candidate;
 		}
 	}

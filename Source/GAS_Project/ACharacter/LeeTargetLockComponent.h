@@ -66,7 +66,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Lee|TargetLock")
 	void BreakLock();
 
-	/** 좌/우 전환. bWantRight=true면 화면 오른쪽의 가장 가까운 후보로 전환 */
+	/** 좌/우 전환. bWantRight=true면 화면상 현재 타겟보다 오른쪽에 있는 후보 중 플레이어와 수평 거리가 가장 가까운 적으로 전환 */
 	UFUNCTION(BlueprintCallable, Category = "Lee|TargetLock")
 	bool SwitchTarget(bool bWantRight);
 
