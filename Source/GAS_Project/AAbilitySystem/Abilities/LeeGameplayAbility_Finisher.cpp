@@ -91,6 +91,22 @@ void ULeeGameplayAbility_Finisher::ActivateAbility(
 	}
 
 	CurrentAnimSet = FinisherData->GetAnimSet(CurrentType);
+
+	// 26.11.29 추가 - 누운 채 그로기인 적이면 누운 처형 연출로 바꾼다.
+	// 무기 쪽(DownExecutionSet)과 피해자 쪽(DownExecutionVictimMontage) 몽타주가 둘 다 있을 때만 — 한쪽만 있으면 연출이 어긋나므로 일반 처형
+	bool bDownExecution = false;
+	if (CurrentType == ELeeFinisherType::Execution && FinisherData->DownExecutionSet.AttackerMontage)
+	{
+		const UAbilitySystemComponent* TargetASC = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Target);
+		const ULeeFinisherVictimData* VictimData = ULeeGameplayAbility_FinisherVictim::FindVictimData(Target);
+		if (TargetASC && TargetASC->HasMatchingGameplayTag(MyTags::Souls::Status_DownGroggy)
+			&& VictimData && VictimData->DownExecutionVictimMontage)
+		{
+			CurrentAnimSet = FinisherData->DownExecutionSet;
+			bDownExecution = true;
+		}
+	}
+
 	if (!CurrentAnimSet.AttackerMontage)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[LeeGA_Finisher] %s의 %s AttackerMontage가 비어있습니다."),
@@ -190,6 +206,12 @@ void ULeeGameplayAbility_Finisher::ActivateAbility(
 	Payload.Instigator = Avatar;
 	Payload.Target = Target;
 	Payload.EventMagnitude = static_cast<float>(CurrentType);
+	// 26.11.29 추가 - 누운 처형이면 피해자에게 알린다. 피해자의 Status.DownGroggy는 바로 위 CancelAbilities로
+	// 그로기 리액션이 끝나며 이미 떨어졌으므로, 태그 대신 이벤트에 실어 보낸다
+	if (bDownExecution)
+	{
+		Payload.TargetTags.AddTag(MyTags::Souls::Status_DownGroggy);
+	}
 	UAbilitySystemBlueprintLibrary::SendGameplayEventToActor(Target, Payload.EventTag, Payload);
 
 	// 9. 데미지 타이밍 이벤트 대기 (공격자 몽타주의 AnimNotify가 발사)

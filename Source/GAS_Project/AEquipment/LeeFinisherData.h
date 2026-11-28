@@ -94,6 +94,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Finisher")
 	FLeeFinisherAnimSet AssassinationSet;
 
+	/**
+	 * 26.11.29 추가 - 누운 채 그로기(Status.DownGroggy)인 적을 처형할 때 쓰는 연출.
+	 * AttackerMontage가 비어 있거나, 피해자 VictimData의 DownExecutionVictimMontage가 비어 있으면 ExecutionSet을 그대로 쓴다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Finisher")
+	FLeeFinisherAnimSet DownExecutionSet;
+
 	const FLeeFinisherAnimSet& GetAnimSet(ELeeFinisherType Type) const
 	{
 		return (Type == ELeeFinisherType::Execution) ? ExecutionSet : AssassinationSet;

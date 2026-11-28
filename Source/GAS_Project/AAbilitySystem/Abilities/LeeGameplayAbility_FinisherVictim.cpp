@@ -69,6 +69,15 @@ void ULeeGameplayAbility_FinisherVictim::ActivateAbility(
 	const ULeeFinisherVictimData* VictimData = FindVictimData(Avatar);
 	UAnimMontage* VictimMontage = VictimData ? VictimData->GetVictimMontage(Type) : nullptr;
 
+	// 26.11.29 추가 - 공격자가 누운 처형을 골랐으면(이벤트 TargetTags에 Status.DownGroggy) 누운 피해자 몽타주를 쓴다
+	bool bDownExecution = false;
+	if (VictimData && VictimData->DownExecutionVictimMontage
+		&& TriggerEventData->TargetTags.HasTagExact(MyTags::Souls::Status_DownGroggy))
+	{
+		VictimMontage = VictimData->DownExecutionVictimMontage;
+		bDownExecution = true;
+	}
+
 	if (!VictimMontage)
 	{
 		const ULeeFinisherTargetComponent* TargetComponent = Avatar->FindComponentByClass<ULeeFinisherTargetComponent>();
@@ -83,6 +92,14 @@ void ULeeGameplayAbility_FinisherVictim::ActivateAbility(
 	{
 		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
 		return;
+	}
+
+	// 26.11.29 추가 - 누운 처형이면 Status.DownGroggy를 처형이 끝날 때까지 다시 붙여 둔다.
+	// 공격자(GA_Finisher)가 바로 전에 피해자 어빌리티를 모두 취소해 그로기 리액션이 이 태그를 뗐다.
+	// 같은 서버 프레임에 다시 붙이므로 복제 상태는 바뀌지 않는다 → 원격 게스트의 Finisher도 태그를 보고 누운 처형을 고른다
+	if (bDownExecution)
+	{
+		SetDownGroggyTag(true);
 	}
 
 	// 1. 이동 정지 + 공격자와 동일한 공식으로 회전 스냅 (몽타주 정렬 동기화)
@@ -111,6 +128,44 @@ void ULeeGameplayAbility_FinisherVictim::ActivateAbility(
 	UAbilityTask_WaitDelay* FinishTask = UAbilityTask_WaitDelay::WaitDelay(this, VictimMontage->GetPlayLength() / VictimRateScale);
 	FinishTask->OnFinish.AddDynamic(this, &ThisClass::OnVictimMontageFinished);
 	FinishTask->ReadyForActivation();
+}
+
+// 26.11.29 추가 - 종료 — 누운 처형 중 다시 붙여 둔 Status.DownGroggy를 뗀다 (모든 종료 경로)
+void ULeeGameplayAbility_FinisherVictim::EndAbility(
+	const FGameplayAbilitySpecHandle Handle,
+	const FGameplayAbilityActorInfo* ActorInfo,
+	const FGameplayAbilityActivationInfo ActivationInfo,
+	bool bReplicateEndAbility,
+	bool bWasCancelled)
+{
+	if (bHeldDownGroggyTag)
+	{
+		SetDownGroggyTag(false);
+	}
+
+	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
+}
+
+// 26.11.29 추가 - [서버] Status.DownGroggy를 서버 태그 + 복제 태그로 붙이거나 뗀다 (HitReaction과 같은 방식)
+void ULeeGameplayAbility_FinisherVictim::SetDownGroggyTag(bool bAdd)
+{
+	UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+	if (!ASC || !GetActorInfo().IsNetAuthority())
+	{
+		return;
+	}
+
+	if (bAdd)
+	{
+		ASC->AddLooseGameplayTag(MyTags::Souls::Status_DownGroggy);
+		ASC->AddReplicatedLooseGameplayTag(MyTags::Souls::Status_DownGroggy);
+	}
+	else
+	{
+		ASC->RemoveLooseGameplayTag(MyTags::Souls::Status_DownGroggy);
+		ASC->RemoveReplicatedLooseGameplayTag(MyTags::Souls::Status_DownGroggy);
+	}
+	bHeldDownGroggyTag = bAdd;
 }
 
 // 대상 액터의 스켈레톤 태그(FinisherTargetComponent)로 레지스트리에서 VictimData를 찾는다

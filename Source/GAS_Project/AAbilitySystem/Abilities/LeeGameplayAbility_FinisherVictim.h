@@ -52,6 +52,14 @@ public:
 		const FGameplayAbilityActivationInfo ActivationInfo,
 		const FGameplayEventData* TriggerEventData) override;
 
+	// 26.11.29 추가 - 누운 처형 중 다시 붙여 둔 Status.DownGroggy를 뗀다
+	virtual void EndAbility(
+		const FGameplayAbilitySpecHandle Handle,
+		const FGameplayAbilityActorInfo* ActorInfo,
+		const FGameplayAbilityActivationInfo ActivationInfo,
+		bool bReplicateEndAbility,
+		bool bWasCancelled) override;
+
 	// 26.11.17 추가 - 대상 액터의 스켈레톤 태그로 VictimData를 찾는다 (공격자 GA_Finisher도 즉사 여부 판단에 사용)
 	static const ULeeFinisherVictimData* FindVictimData(const AActor* Victim);
 
@@ -68,4 +76,10 @@ private:
 
 	UFUNCTION()
 	void OnMontageInterrupted();
+
+	// 26.11.29 추가 - [서버] Status.DownGroggy를 서버 태그 + 복제 태그로 붙이거나 뗀다
+	void SetDownGroggyTag(bool bAdd);
+
+	// 26.11.29 추가 - 누운 처형이라 Status.DownGroggy를 다시 붙였는지 (끝날 때 뗄 대상)
+	bool bHeldDownGroggyTag = false;
 };
