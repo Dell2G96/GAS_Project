@@ -202,12 +202,17 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 			Attacker ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Attacker) : nullptr;
 		if (AttackerASC)
 		{
+			// 26.11.29 추가 - 공격자가 강경직까지 버티는 슈퍼아머(Heavy·NoDamage) 중이면 패리당함(공격 취소·몽타주)을 건너뛰고 공격을 이어간다.
+			// 스태미나는 그대로 깎는다 — 0이 되면 슈퍼아머와 상관없이 그로기로 끊긴다 (일반 피격의 "스태미나 0" 규칙과 같음)
+			const bool bAttackerIgnoresParry = IsStaggerBlockedBySuperArmor(AttackerASC, /*bHeavyHit*/true);
+
 			// 스태미나 감소 GE 적용은 공격자의 OnOutOfStamina를 "동기적으로" 발동시킨다.
 			// 먼저 연출 시작을 선언해두지 않으면 그로기 몽타주가 아래 Parried 이벤트보다 앞서 재생됐다가
 			// 곧바로 패리당함 몽타주에 덮여 사라진다. 그래서 GE 적용 전에 보류 플래그를 세운다.
+			// (패리를 무시할 때는 패리당함 몽타주가 없으므로 보류하지 않는다 → 스태미나 0이면 바로 그로기)
 			ULeeDefenseComponent* AttackerDefense =
 				Attacker ? Attacker->FindComponentByClass<ULeeDefenseComponent>() : nullptr;
-			if (AttackerDefense)
+			if (AttackerDefense && !bAttackerIgnoresParry)
 			{
 				AttackerDefense->BeginReaction();
 			}
@@ -224,6 +229,22 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 					SpecHandle.Data->AddDynamicAssetTag(MyTags::Souls::DamageType_ParryCounter);
 					AttackerASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
 				}
+			}
+
+			// 26.11.29 추가 - 슈퍼아머로 패리를 버텼으면 공격을 취소하지 않고 끝낸다
+			if (bAttackerIgnoresParry)
+			{
+				// 스태미나가 이미 0이었으면 위 GE로는 고갈 이벤트(OnOutOfStamina)가 다시 오지 않으므로 여기서 직접 그로기로 보낸다
+				// (일반 피격의 "이미 0이면 그로기" 검사와 같은 규칙. 방금 0이 돼 이미 그로기면 EnterGroggy가 걸러낸다)
+				if (AttackerDefense
+					&& AttackerASC->GetNumericAttribute(ULeeSoulsStatSet::GetStaminaAttribute()) <= 0.0f)
+				{
+					AttackerDefense->EnterGroggy(Owner);
+					return;
+				}
+
+				UE_LOG(LogLee, Log, TEXT("[PerfectGuard] %s 슈퍼아머 중 — 패리당함 무시, 공격 유지"), *GetNameSafe(Attacker));
+				return;
 			}
 
 			// 공격자의 공격(Exclusive_Blocking)을 먼저 취소해야 HitReaction(Exclusive_Replaceable)이 활성화된다
