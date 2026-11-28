@@ -66,6 +66,15 @@ private:
 	/** 26.11.13 - 그로기가 끝나 End 섹션(일어나기)을 재생 중인지. 이때는 몽타주가 끝나면 어빌리티를 종료한다 */
 	bool bPlayingGroggyEnd = false;
 
+	/** 26.11.29 - 이번에 재생 중인 그로기 몽타주 (일반 / 누운 그로기 중 하나). End 섹션 검사에 사용 */
+	TObjectPtr<UAnimMontage> ActiveGroggyMontage;
+
+	/** 26.11.29 - 누운 그로기로 Status.DownGroggy를 붙였는지 (EndAbility에서 뗀다) */
+	bool bAddedDownGroggyTag = false;
+
+	/** 26.11.29 - Status.DownGroggy를 서버 태그 + 복제 태그로 붙이거나 뗀다 (처형하는 클라이언트도 볼 수 있도록) */
+	void SetDownGroggyTag(bool bAdd);
+
 protected:
 	/** 패리당함 몽타주 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|HitReaction|Montage")
@@ -106,6 +115,14 @@ protected:
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|HitReaction|Montage")
 	FName GroggyEndSection = TEXT("End");
+
+	/**
+	 * 26.11.29 추가 - 누운 채 그로기 몽타주 (띄워졌다가 스태미나 0으로 착지했을 때).
+	 * 섹션 규약은 GroggyReactionMontage와 같다 (Loop 반복, 그로기 종료 시 GroggyEndSection = 일어나기).
+	 * 비어 있으면 누운 상태여도 GroggyReactionMontage를 쓰고, 이때는 누운 처형도 쓰지 않는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|HitReaction|Montage")
+	TObjectPtr<UAnimMontage> DownGroggyReactionMontage;
 
 	/** 패리당함 몽타주의 Motion Warping 윈도우가 참조할 워프 타겟 이름 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|HitReaction")

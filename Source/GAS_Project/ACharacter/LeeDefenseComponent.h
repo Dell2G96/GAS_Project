@@ -43,6 +43,15 @@ public:
 	void EnterGroggy(AActor* Instigator);
 
 	/**
+	 * 26.11.29 추가 - [서버] 띄워졌다가 착지한 순간의 그로기 진입 (ULeeGameplayAbility_Airborne이 호출).
+	 * EnterGroggy와 같지만 PostureBreak 이벤트에 "누운 채"를 실어 HitReaction이 누운 그로기 몽타주를 고르게 한다.
+	 */
+	void EnterGroggyFromLanding(AActor* Instigator);
+
+	/** 26.11.29 추가 - 누운 상태(Status.Airborne.Down) 피격 데미지 배율 (ExecCalc가 읽음) */
+	float GetDownDamageMultiplier() const { return DownDamageMultiplier; }
+
+	/**
 	 * [서버] 선행 리액션 연출(가드브레이크/패리당함) 시작을 알린다.
 	 * 이 구간에 스태미나가 고갈돼도 그로기 진입은 연출이 끝날 때까지 보류된다.
 	 * 패리 경로처럼 "스태미나 감소 GE가 동기적으로 그로기를 유발하는" 상황을 막기 위해,
@@ -71,6 +80,16 @@ private:
 	/** [서버] 스태미나 0 도달 → 원인 태그로 GuardBreak/PostureBreak 분기 + 그로기 적용 */
 	void HandleOutOfStamina(AActor* EffectInstigator, AActor* EffectCauser,
 		const struct FGameplayEffectSpec* EffectSpec, float EffectMagnitude, float OldValue, float NewValue);
+
+	/** 26.11.29 추가 - [서버] 그로기 진입 본체. bLying = 누운 채 그로기 (PostureBreak 이벤트 EventMagnitude = 1) */
+	void EnterGroggyInternal(AActor* Instigator, bool bLying);
+
+	/**
+	 * 26.11.29 추가 - [서버] 띄우기 관련 피격 처리. 처리했으면 true (호출한 쪽은 경직 처리를 하지 않고 끝낸다)
+	 *  - 이미 떠 있음: 공중이면 AirHit 이벤트(살짝 다시 띄움), 누움·기상 중이면 데미지만
+	 *  - 띄우기 공격: bCanBeLaunched이고 그로기·슈퍼아머가 아니면 Launch 이벤트
+	 */
+	bool HandleAirborneHit(UAbilitySystemComponent* OwnerASC, const FGameplayTagContainer& ResultTags, AActor* Attacker, bool bHeavyHit);
 
 	/** 그로기 GE 적용 (이미 그로기면 중복 적용하지 않음 — FinisherTargetComponent와 공존 안전) */
 	void ApplyGroggy();
@@ -115,8 +134,8 @@ private:
 	/** Exclusive 그룹(공격 등) 어빌리티 취소 — HitReaction이 활성화될 슬롯 확보  */
 	static void CancelExclusiveAbilities(UAbilitySystemComponent* ASC);
 
-	/** GameplayEvent 발송 헬퍼 (Instigator = 상대편 액터) */
-	static void SendGameplayEventTo(AActor* TargetActor, const FGameplayTag& EventTag, AActor* InstigatorActor);
+	/** GameplayEvent 발송 헬퍼 (Instigator = 상대편 액터). 26.11.29 - Magnitude 추가 (PostureBreak의 누운 그로기 표시) */
+	static void SendGameplayEventTo(AActor* TargetActor, const FGameplayTag& EventTag, AActor* InstigatorActor, float Magnitude = 0.0f);
 
 	/** 26.11.03 - [서버] 원격 플레이어 오너면 같은 이벤트를 소유 클라이언트에도 보낸다 (가드 플린치/패리 몽타주를 클라 인스턴스가 직접 재생하도록) */
 	void SendEventToOwningClient(const FGameplayTag& EventTag, AActor* InstigatorActor);
@@ -215,5 +234,17 @@ protected:
 	 * BP에서 GE_SandBlind 지정 (GE의 GameplayCue가 화면 효과를 담당) */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Defense|Effect")
 	TSubclassOf<UGameplayEffect> SandBlindEffect;
+
+	/**
+	 * 26.11.29 추가 - 띄우기 공격(Souls.DamageType.Attack.Launch)에 맞으면 공중에 뜨는지.
+	 * 일반 몹 BP에서만 켠다 (보스·정예·플레이어는 끈 채로 둔다 → 일반 피격 처리).
+	 * 켜려면 이 캐릭터의 어빌리티 목록에 GA_Airborne(ULeeGameplayAbility_Airborne)도 있어야 한다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Defense|Airborne")
+	bool bCanBeLaunched = false;
+
+	/** 26.11.29 추가 - 착지해 누워 있거나 일어나는 중(Status.Airborne.Down)에 받는 데미지 배율 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Defense|Airborne", meta = (ClampMin = "0.0"))
+	float DownDamageMultiplier = 1.0f;
 
 };

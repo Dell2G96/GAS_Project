@@ -93,6 +93,12 @@ void ULeeExecCalc_Damage::Execute_Implementation(
 
 	const FGameplayTagContainer& DamageTypeTags = Spec.GetDynamicAssetTags();
 
+	// 26.11.29 추가 - 띄워졌다가 착지해 누워 있거나 일어나는 중이면 몸에 맞는 데미지에 배율을 곱한다 (DefenseComponent 값, 기본 1.0)
+	const bool bDown = TargetASC->HasMatchingGameplayTag(MyTags::Souls::Status_Airborne_Down);
+	const float BodyHitHealthDelta = (bDown && DefenseComp)
+		? IncomingHealthDelta * DefenseComp->GetDownDamageMultiplier()
+		: IncomingHealthDelta;
+
 	// ── 우선순위 1: 무적 ─────────────────────────────────────────────
 	// 가드불가 공격은 일반 회피 무적을 관통한다 (퍼펙트 회피만 통함) → 아래 가드불가 분기로 진행
 	if (TargetASC->HasMatchingGameplayTag(MyTags::Souls::Status_Invincible)
@@ -152,7 +158,7 @@ void ULeeExecCalc_Damage::Execute_Implementation(
 		}
 
 		OutExecutionOutput.AddOutputModifier(FGameplayModifierEvaluatedData(
-			ULeeSoulsStatSet::GetHealthAttribute(), EGameplayModOp::Additive, IncomingHealthDelta));
+			ULeeSoulsStatSet::GetHealthAttribute(), EGameplayModOp::Additive, BodyHitHealthDelta));
 		return;
 	}
 
@@ -206,5 +212,5 @@ void ULeeExecCalc_Damage::Execute_Implementation(
 	}
 
 	OutExecutionOutput.AddOutputModifier(FGameplayModifierEvaluatedData(
-		ULeeSoulsStatSet::GetHealthAttribute(), EGameplayModOp::Additive, IncomingHealthDelta));
+		ULeeSoulsStatSet::GetHealthAttribute(), EGameplayModOp::Additive, BodyHitHealthDelta));
 }

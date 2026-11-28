@@ -30,6 +30,8 @@ ULeeGameplayAbility_MagicShield::ULeeGameplayAbility_MagicShield(const FObjectIn
 	// 그로기 중이거나 재사용 대기 중에는 켤 수 없다
 	ActivationBlockedTags.AddTag(MyTags::Souls::Status_Groggy);
 	ActivationBlockedTags.AddTag(MyTags::Souls::Cooldown_MagicShield);
+	// 26.11.29 추가 - 띄워진 동안(공중·누움·기상)에는 쉴드를 켤 수 없다
+	ActivationBlockedTags.AddTag(MyTags::Souls::Status_Airborne);
 }
 
 // 활성화 — 쉴드 HP 초기화, 쉴드 표시 Cue 시작, 작동 시간/피격 이벤트 대기

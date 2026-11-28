@@ -16,6 +16,9 @@ ULeeGameplayAbility_Knockback::ULeeGameplayAbility_Knockback(const FObjectInitia
 	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerInitiated;
 	ActivationGroup    = ELeeAbilityActivationGroup::Independent;
 
+	// 26.11.29 추가 - 식별 태그 (GA_Airborne이 띄우는 순간 진행 중인 넉백을 끊고, 떠 있는 동안 막는다)
+	AbilityTags.AddTag(MyTags::Souls::Ability_Knockback);
+
 	// 넉백 중 또 맞으면 새 넉백으로 다시 시작
 	bRetriggerInstancedAbility = true;
 
@@ -50,6 +53,13 @@ void ULeeGameplayAbility_Knockback::SendKnockbackEvent(AActor* InstigatorActor, 
 
 	// 26.11.11 추가 - 슈퍼아머 중이면 단계(Light/Heavy/NoDamage)와 상관없이 밀지 않는다
 	if (VictimASC->HasMatchingGameplayTag(MyTags::Souls::Status_SuperArmor))
+	{
+		return;
+	}
+
+	// 26.11.29 추가 - 띄워진 상태(공중·누움·기상)면 밀지 않는다. 띄우는 높이·공중 재피격은 ULeeGameplayAbility_Airborne이 정한다
+	// (띄우기 타격도 데미지 처리 중 Airborne이 먼저 켜지므로 여기서 걸러진다)
+	if (VictimASC->HasMatchingGameplayTag(MyTags::Souls::Status_Airborne))
 	{
 		return;
 	}

@@ -288,6 +288,15 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 			return;
 		}
 
+		const bool bHeavyHit = ResultTags.HasTagExact(MyTags::Souls::DamageType_Attack_Heavy);
+
+		// 26.11.29 추가 - 띄우기(Air Combo): 떠 있는 동안의 피격과 띄우기 공격을 먼저 처리한다.
+		// 스태미나 0 그로기 검사보다 앞에 둔다 — 띄워진 동안 스태미나가 0이면 착지하는 순간 그로기가 된다 (ULeeGameplayAbility_Airborne)
+		if (HandleAirborneHit(OwnerASC, ResultTags, Attacker, bHeavyHit))
+		{
+			return;
+		}
+
 		// 26.11.19 추가 - 스태미나가 이미 0 이하인 채 맞으면 경직 대신 그로기 (가드 피격 경로의 "이미 0" 검사와 같은 규칙).
 		// 가드 없는 피격은 스태미나를 깎지 않아 OnOutOfStamina(0이 되는 순간)가 다시 오지 않으므로 여기서 직접 판정한다.
 		// 예: Enemy가 자기 공격 비용(NoGroggy)으로 0이 된 뒤 맞는 경우, 플레이어가 달리기·회피로 0이 된 뒤 맞는 경우.
@@ -301,7 +310,6 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 
 		// 26.11.11 추가 - 슈퍼아머: 데미지는 이미 들어갔으므로 공격 취소·경직만 건너뛴다
 		// (취소까지 건너뛰어야 "몽타주는 안 나오는데 공격만 끊기는" 문제가 생기지 않는다)
-		const bool bHeavyHit = ResultTags.HasTagExact(MyTags::Souls::DamageType_Attack_Heavy);
 		if (IsStaggerBlockedBySuperArmor(OwnerASC, bHeavyHit))
 		{
 			return;
@@ -376,6 +384,18 @@ void ULeeDefenseComponent::HandleOutOfStamina(AActor* EffectInstigator, AActor* 
 // [서버] 그로기 진입 단일 입구 — Exclusive 어빌리티 취소 + GE_Groggy 적용 + PostureBreak 이벤트 발송
 void ULeeDefenseComponent::EnterGroggy(AActor* Instigator)
 {
+	EnterGroggyInternal(Instigator, /*bLying*/false);
+}
+
+// 26.11.29 추가 - [서버] 띄워졌다가 착지한 순간의 그로기 — 누운 채 그로기로 진입
+void ULeeDefenseComponent::EnterGroggyFromLanding(AActor* Instigator)
+{
+	EnterGroggyInternal(Instigator, /*bLying*/true);
+}
+
+// [서버] 그로기 진입 본체 — bLying이면 PostureBreak 이벤트에 1을 실어 HitReaction이 누운 그로기 몽타주를 고르게 한다
+void ULeeDefenseComponent::EnterGroggyInternal(AActor* Instigator, bool bLying)
+{
 	AActor* Owner = GetOwner();
 	UAbilitySystemComponent* OwnerASC = GetOwnerASC();
 	if (GetOwnerRole() != ROLE_Authority || !Owner || !OwnerASC)
@@ -385,6 +405,13 @@ void ULeeDefenseComponent::EnterGroggy(AActor* Instigator)
 
 	// 이미 그로기면 재진입하지 않는다 (몽타주 재시작 방지)
 	if (OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_Groggy))
+	{
+		return;
+	}
+
+	// 26.11.29 추가 - 띄워진 동안(공중·누움·기상)에는 그로기에 들어가지 않는다.
+	// 착지 순간 스태미나가 0이면 ULeeGameplayAbility_Airborne이 어빌리티를 끝낸 뒤 EnterGroggyFromLanding으로 다시 부른다
+	if (OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_Airborne))
 	{
 		return;
 	}
@@ -410,7 +437,60 @@ void ULeeDefenseComponent::EnterGroggy(AActor* Instigator)
 
 	// GE 적용 이후에 발송해야 한다 — GA_HitReaction이 Status.Groggy 제거를 기다리는데,
 	// 태그가 없는 상태로 태스크가 시작되면 즉시 종료 콜백이 날아온다.
-	SendGameplayEventTo(Owner, MyTags::Souls::Event_Combat_PostureBreak, Instigator);
+	SendGameplayEventTo(Owner, MyTags::Souls::Event_Combat_PostureBreak, Instigator, bLying ? 1.0f : 0.0f);
+}
+
+// 26.11.29 추가 - [서버] 띄우기 관련 피격 처리. 처리했으면 true를 돌려 경직 처리를 건너뛰게 한다
+bool ULeeDefenseComponent::HandleAirborneHit(UAbilitySystemComponent* OwnerASC, const FGameplayTagContainer& ResultTags,
+	AActor* Attacker, bool bHeavyHit)
+{
+	AActor* Owner = GetOwner();
+	if (!Owner || !OwnerASC)
+	{
+		return false;
+	}
+
+	// 이미 떠 있음 — 공중이면 살짝 다시 띄우고, 누움·기상 중이면 데미지만 받는다 (피격 애니메이션·경직 없음)
+	if (OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_Airborne))
+	{
+		if (!OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_Airborne_Down))
+		{
+			SendGameplayEventTo(Owner, MyTags::Souls::Event_Combat_AirHit, Attacker);
+		}
+		return true;
+	}
+
+	// 띄우기 공격 — 띄울 수 있는 적이고, 그로기(처형 기회 유지)·슈퍼아머가 아닐 때만 띄운다
+	if (!bCanBeLaunched
+		|| !ResultTags.HasTagExact(MyTags::Souls::DamageType_Attack_Launch)
+		|| OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_Groggy)
+		|| IsStaggerBlockedBySuperArmor(OwnerASC, bHeavyHit))
+	{
+		return false;
+	}
+
+	// 공격(Exclusive)과 가드(Independent)를 끊어야 Airborne(Exclusive_Blocking)이 켜지고, 공중에서 가드 자세로 남지 않는다
+	CancelExclusiveAbilities(OwnerASC);
+	const FGameplayTagContainer GuardAbilityTags(MyTags::Souls::Ability_Guard);
+	OwnerASC->CancelAbilities(&GuardAbilityTags);
+
+	// 26.11.29 추가 - 패리당함·가드브레이크 연출 중이었다면 위 취소로 연출이 끝나며 보류된 그로기가 방금 걸렸을 수 있다.
+	// 그로기 중인 적은 띄우지 않는다는 규칙대로 여기서 멈춘다 (그로기 몽타주는 이미 시작됨, 데미지는 이미 들어감)
+	if (OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_Groggy))
+	{
+		return true;
+	}
+
+	SendGameplayEventTo(Owner, MyTags::Souls::Event_Combat_Launch, Attacker);
+
+	// 어빌리티가 없거나 막혀 켜지지 않았으면 일반 경직으로 넘긴다 (BP에 GA_Airborne 누락 시 리액션이 사라지지 않게)
+	if (!OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_Airborne))
+	{
+		UE_LOG(LogLee, Warning, TEXT("[Airborne] %s 띄우기 실패 — 어빌리티 목록에 GA_Airborne이 있는지 확인하세요. 일반 경직으로 처리합니다."),
+			*GetNameSafe(Owner));
+		return false;
+	}
+	return true;
 }
 
 // [서버] 선행 리액션 연출 시작 — 이 구간의 그로기 진입은 연출이 끝날 때까지 보류된다
@@ -588,7 +668,7 @@ void ULeeDefenseComponent::CancelExclusiveAbilities(UAbilitySystemComponent* ASC
 }
 
 // GameplayEvent 발송 헬퍼 — Instigator에 상대편 액터를 실어 리액션 방향(모션워핑) 계산에 쓴다
-void ULeeDefenseComponent::SendGameplayEventTo(AActor* TargetActor, const FGameplayTag& EventTag, AActor* InstigatorActor)
+void ULeeDefenseComponent::SendGameplayEventTo(AActor* TargetActor, const FGameplayTag& EventTag, AActor* InstigatorActor, float Magnitude)
 {
 	if (!TargetActor || !EventTag.IsValid())
 	{
@@ -599,6 +679,7 @@ void ULeeDefenseComponent::SendGameplayEventTo(AActor* TargetActor, const FGamep
 	Payload.EventTag = EventTag;
 	Payload.Instigator = InstigatorActor;
 	Payload.Target = TargetActor;
+	Payload.EventMagnitude = Magnitude;
 	UAbilitySystemBlueprintLibrary::SendGameplayEventToActor(TargetActor, EventTag, Payload);
 }
 

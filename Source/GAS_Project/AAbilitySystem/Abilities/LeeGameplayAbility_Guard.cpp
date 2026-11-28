@@ -28,6 +28,8 @@ ULeeGameplayAbility_Guard::ULeeGameplayAbility_Guard(const FObjectInitializer& O
 	// 회피 중/그로기 중에는 가드 시작 불가
 	ActivationBlockedTags.AddTag(MyTags::Souls::Status_Dodge_Active);
 	ActivationBlockedTags.AddTag(MyTags::Souls::Status_Groggy);
+	// 26.11.29 추가 - 띄워진 동안(공중·누움·기상)에도 가드 불가 (가드는 Independent라 Airborne 그룹 차단이 닿지 않는다)
+	ActivationBlockedTags.AddTag(MyTags::Souls::Status_Airborne);
 
 	// 26.11.06 추가 - 부활 중 가드 입력 → 부활을 끊고 가드
 	CancelAbilitiesWithTag.AddTag(MyTags::Souls::Ability_Revive);

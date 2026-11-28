@@ -119,6 +119,9 @@ namespace MyTags
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_Revive);
 		// 26.11.08 추가 - 마법 Enemy 쉴드 어빌리티 식별 태그
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_MagicShield);
+		// 26.11.29 추가 - 넉백·장판 힘(루트모션 이동) 어빌리티 식별 태그 (띄우기 시작 시 취소·차단용)
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_Knockback);
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_ZoneForce);
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_Type_Action_BowAim)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_Type_Action_BowFire)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_Behavior_SurvivesDeath)
@@ -172,6 +175,11 @@ namespace MyTags
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_ParryRecovery);
 		// 26.11.26 추가 - 띄우기(Air Combo)로 공중에 뜬 상태 (뜬 순간 ~ 기상 끝). ABP 태그 맵·AI 정지·공중 피격 분기에 사용
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_Airborne);
+		// 26.11.29 추가 - 띄워졌다가 착지해 누워 있는 구간 ~ 기상 끝 (피격 리액션 없이 데미지만, 다시 띄우지 않음)
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_Airborne_Down);
+		// 26.11.29 추가 - 누운 채 그로기 (누운 그로기 몽타주 재생 중). 누운 처형 선택에 사용.
+		// Status.Groggy의 자식으로 두지 않는다 — 자식이면 그로기 GE가 끝나도 Status.Groggy가 남은 것으로 판정된다
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_DownGroggy);
 
 		// ----- 상태 - 처형/암살 (피니셔) -----
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_Groggy);
@@ -232,6 +240,10 @@ namespace MyTags
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Event_Combat_Knockback);
 		// 26.11.12 추가 - AOE 장판 힘 이벤트 (AOE 예고 액터 → 피해자 ULeeGameplayAbility_ZoneForce, 밀기/당기기)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Event_Combat_ZoneForce);
+		// 26.11.29 추가 - 띄우기 이벤트 (ULeeDefenseComponent → 피해자 ULeeGameplayAbility_Airborne 활성화)
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Event_Combat_Launch);
+		// 26.11.29 추가 - 공중에 뜬 상태에서 맞음 (ULeeDefenseComponent → 실행 중인 ULeeGameplayAbility_Airborne, 살짝 다시 띄움)
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Event_Combat_AirHit);
 
 		// ----- 이벤트 - 에스트 -----
 		// 26.10.30 추가 - 회복 시점 — 에스트 몽타주의 AnimNotify가 발사, GA_DrinkEstus가 수신해 회복 GE 적용
@@ -283,6 +295,8 @@ namespace MyTags
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(DamageType_Attack_Unblockable);
 		// 퍼펙트 가드 전용 속성 태그 — 일반 가드로는 막을 수 없고 퍼펙트 가드로만 막힘 (회피 무적은 그대로 유효)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(DamageType_Attack_PerfectGuardOnly);
+		// 26.11.29 추가 - 띄우기 속성 태그 — 몸에 맞으면 피해자를 공중에 띄운다 (대시 강공격, 최대 차지 강공격에 지정)
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(DamageType_Attack_Launch);
 		// 스태미나 감소 원인 태그 — 스태미나 0 도달 시 GuardBreak/PostureBreak 분기 근거 (리뷰 P0-3)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(DamageType_ParryCounter);
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(DamageType_DodgeCost);

@@ -122,6 +122,8 @@ namespace MyTags
 		UE_DEFINE_GAMEPLAY_TAG(Ability_Estus, "Souls.Abilities.Estus")
 		UE_DEFINE_GAMEPLAY_TAG(Ability_Revive, "Souls.Abilities.Revive")
 		UE_DEFINE_GAMEPLAY_TAG(Ability_MagicShield, "Souls.Abilities.MagicShield")
+		UE_DEFINE_GAMEPLAY_TAG(Ability_Knockback, "Souls.Abilities.Knockback")
+		UE_DEFINE_GAMEPLAY_TAG(Ability_ZoneForce, "Souls.Abilities.ZoneForce")
 		UE_DEFINE_GAMEPLAY_TAG(Ability_Type_Action_BowAim, "Souls.Ability.Type.Action.BowAim")
 		UE_DEFINE_GAMEPLAY_TAG(Ability_Type_Action_BowFire, "Souls.Ability.Type_Action.BowFire")
 		UE_DEFINE_GAMEPLAY_TAG(Ability_Behavior_SurvivesDeath, "Souls.Ability.Behavior.SurvivesDeath")
@@ -168,6 +170,8 @@ namespace MyTags
 		UE_DEFINE_GAMEPLAY_TAG(Status_ParryRecovery, "Souls.Status.ParryRecovery")
 		// 26.11.26 추가 - 띄우기(Air Combo)로 공중에 뜬 상태
 		UE_DEFINE_GAMEPLAY_TAG(Status_Airborne, "Souls.Status.Airborne")
+		UE_DEFINE_GAMEPLAY_TAG(Status_Airborne_Down, "Souls.Status.Airborne.Down")
+		UE_DEFINE_GAMEPLAY_TAG(Status_DownGroggy, "Souls.Status.DownGroggy")
 
 		// ----- 상태 - 처형/암살 (피니셔) -----
 		UE_DEFINE_GAMEPLAY_TAG(Status_Groggy, "Souls.Status.Groggy")
@@ -223,6 +227,8 @@ namespace MyTags
 		UE_DEFINE_GAMEPLAY_TAG(Event_Combat_Knockback, "Souls.Events.Combat.Knockback")
 		// 26.11.12 추가 - AOE 장판 힘 (밀기/당기기)
 		UE_DEFINE_GAMEPLAY_TAG(Event_Combat_ZoneForce, "Souls.Events.Combat.ZoneForce")
+		UE_DEFINE_GAMEPLAY_TAG(Event_Combat_Launch, "Souls.Events.Combat.Launch")
+		UE_DEFINE_GAMEPLAY_TAG(Event_Combat_AirHit, "Souls.Events.Combat.AirHit")
 		// 26.10.30 추가 - 에스트 회복 시점 이벤트 (AnimNotify → GA_DrinkEstus)
 		UE_DEFINE_GAMEPLAY_TAG(Event_Estus_Heal, "Souls.Events.Estus.Heal")
 
@@ -265,6 +271,7 @@ namespace MyTags
 		UE_DEFINE_GAMEPLAY_TAG(DamageType_Attack_Unblockable, "Souls.DamageType.Attack.Unblockable")
 		// 퍼펙트 가드 전용 속성 태그 (일반 가드로는 막을 수 없음)
 		UE_DEFINE_GAMEPLAY_TAG(DamageType_Attack_PerfectGuardOnly, "Souls.DamageType.Attack.PerfectGuardOnly")
+		UE_DEFINE_GAMEPLAY_TAG(DamageType_Attack_Launch, "Souls.DamageType.Attack.Launch")
 		// 스태미나 감소 원인 태그 (GuardBreak/PostureBreak 분기 근거)
 		UE_DEFINE_GAMEPLAY_TAG(DamageType_ParryCounter, "Souls.DamageType.ParryCounter")
 		UE_DEFINE_GAMEPLAY_TAG(DamageType_DodgeCost, "Souls.DamageType.DodgeCost")

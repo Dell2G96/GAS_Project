@@ -72,6 +72,17 @@ void ULeeGameplayAbility_HitReaction::ActivateAbility(
 
 	UAnimMontage* SelectedMontage = SelectMontageForEvent(TriggerEventData->EventTag);
 
+	// 26.11.29 추가 - 누운 채 그로기 (띄워졌다가 스태미나 0으로 착지 → PostureBreak EventMagnitude = 1).
+	// 누운 그로기 몽타주가 있을 때만 바꾸고 Status.DownGroggy를 붙인다 (누운 처형 선택 근거)
+	if (ActiveEventTag == MyTags::Souls::Event_Combat_PostureBreak
+		&& TriggerEventData->EventMagnitude > 0.0f
+		&& DownGroggyReactionMontage)
+	{
+		SelectedMontage = DownGroggyReactionMontage;
+		SetDownGroggyTag(true);
+	}
+	ActiveGroggyMontage = (ActiveEventTag == MyTags::Souls::Event_Combat_PostureBreak) ? SelectedMontage : nullptr;
+
 	// 26.11.26 수정 - 패리당하는 순간 공격 대기를 건다 (몽타주 길이 + 랜덤 대기).
 	// 이전에는 몽타주가 정상 종료될 때만 걸어서, 패리 직후 맞아 경직으로 덮이거나 몽타주가 없으면 대기가 빠졌다.
 	if (TriggerEventData->EventTag == MyTags::Souls::Event_Combat_Parried)
@@ -169,7 +180,35 @@ void ULeeGameplayAbility_HitReaction::EndAbility(
 		}
 	}
 
+	// 26.11.29 추가 - 누운 그로기 표시 제거 (그로기 종료·처형 시작·사망 등 모든 종료 경로)
+	if (bAddedDownGroggyTag)
+	{
+		SetDownGroggyTag(false);
+	}
+
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
+}
+
+// 26.11.29 추가 - [서버] Status.DownGroggy를 서버 태그 + 복제 태그로 붙이거나 뗀다
+void ULeeGameplayAbility_HitReaction::SetDownGroggyTag(bool bAdd)
+{
+	UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+	if (!ASC || !GetActorInfo().IsNetAuthority())
+	{
+		return;
+	}
+
+	if (bAdd)
+	{
+		ASC->AddLooseGameplayTag(MyTags::Souls::Status_DownGroggy);
+		ASC->AddReplicatedLooseGameplayTag(MyTags::Souls::Status_DownGroggy);
+	}
+	else
+	{
+		ASC->RemoveLooseGameplayTag(MyTags::Souls::Status_DownGroggy);
+		ASC->RemoveReplicatedLooseGameplayTag(MyTags::Souls::Status_DownGroggy);
+	}
+	bAddedDownGroggyTag = bAdd;
 }
 
 // 트리거 이벤트 태그 → 리액션 몽타주 매핑
@@ -313,7 +352,8 @@ void ULeeGameplayAbility_HitReaction::StartParryRecovery(float MontageDuration)
 void ULeeGameplayAbility_HitReaction::OnGroggyTagRemoved()
 {
 	// 26.11.13 추가 - End 섹션으로 넘어가면 몽타주가 끝날 때 OnMontageFinished가 어빌리티를 종료한다
-	if (GroggyReactionMontage && GroggyReactionMontage->GetSectionIndex(GroggyEndSection) != INDEX_NONE)
+	// 26.11.29 수정 - 실제 재생 중인 그로기 몽타주(일반 / 누운 그로기) 기준으로 End 섹션을 찾는다
+	if (ActiveGroggyMontage && ActiveGroggyMontage->GetSectionIndex(GroggyEndSection) != INDEX_NONE)
 	{
 		bPlayingGroggyEnd = true;
 		MontageJumpToSection(GroggyEndSection);

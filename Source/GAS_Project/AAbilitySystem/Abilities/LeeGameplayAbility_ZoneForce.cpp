@@ -18,6 +18,9 @@ ULeeGameplayAbility_ZoneForce::ULeeGameplayAbility_ZoneForce(const FObjectInitia
 	ActivationGroup    = ELeeAbilityActivationGroup::Independent;
 	bRetriggerInstancedAbility = true;
 
+	// 26.11.29 추가 - 식별 태그 (GA_Airborne이 띄우는 순간 진행 중인 장판 힘을 끊고, 떠 있는 동안 막는다)
+	AbilityTags.AddTag(MyTags::Souls::Ability_ZoneForce);
+
 	ActivationBlockedTags.AddTag(MyTags::Souls::Status_Death_Dying);
 
 	FAbilityTriggerData TriggerData;
@@ -37,7 +40,9 @@ void ULeeGameplayAbility_ZoneForce::SendZoneForceEvent(AActor* InstigatorActor, 
 	const UAbilitySystemComponent* VictimASC = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(VictimActor);
 	if (!VictimASC
 		|| VictimASC->HasMatchingGameplayTag(MyTags::Souls::Status_Death_Dying)
-		|| VictimASC->HasMatchingGameplayTag(MyTags::Souls::Status_SuperArmor))
+		|| VictimASC->HasMatchingGameplayTag(MyTags::Souls::Status_SuperArmor)
+		// 26.11.29 추가 - 띄워진 상태(공중·누움·기상)면 끌거나 밀지 않는다 (넉백과 같은 규칙)
+		|| VictimASC->HasMatchingGameplayTag(MyTags::Souls::Status_Airborne))
 	{
 		return;
 	}
