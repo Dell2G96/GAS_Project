@@ -50,7 +50,22 @@ protected:
 private:
 	void HandlePromptMessage(FGameplayTag Channel, const FLeeFinisherPromptMessage& Message);
 
+	/** 26.11.30 추가 - 숨김 요청 수신. 숨기는 동안은 Hidden으로 보이고, 풀리면 마지막으로 받은 상태로 되돌린다 */
+	void HandleSuppressMessage(FGameplayTag Channel, const FLeeFinisherPromptSuppressMessage& Message);
+
+	/** 26.11.30 추가 - 숨김 여부를 반영해 BP OnPromptChanged 호출 */
+	void ApplyPrompt();
+
 	FGameplayMessageListenerHandle ListenerHandle;
+	FGameplayMessageListenerHandle SuppressListenerHandle;	// 26.11.30 추가
+
+	/** 26.11.30 추가 - 마지막으로 받은 이 Enemy의 프롬프트 상태 (숨김이 풀릴 때 되돌릴 값).
+	 *  리뷰 반영 - 안의 Target 참조를 GC가 추적하도록 UPROPERTY */
+	UPROPERTY(Transient)
+	FLeeFinisherPromptMessage LastMessage;
+
+	/** 26.11.30 추가 - F에서 상호작용이 이기고 있어 숨기는 중인지 */
+	bool bSuppressed = false;
 
 	/** 이 위젯이 대표하는 Enemy. 설정되어 있으면 이 액터가 보낸 메시지만 반응한다 */
 	TWeakObjectPtr<AActor> WatchedEnemy;

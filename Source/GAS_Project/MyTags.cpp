@@ -248,6 +248,7 @@ namespace MyTags
 
 		// ----- UI 메시지 채널 (GameplayMessageSubsystem) -----
 		UE_DEFINE_GAMEPLAY_TAG(Message_Finisher_Prompt, "Souls.Message.Finisher.Prompt")
+		UE_DEFINE_GAMEPLAY_TAG(Message_Finisher_PromptSuppressed, "Souls.Message.Finisher.PromptSuppressed")	// 26.11.30 추가
 		UE_DEFINE_GAMEPLAY_TAG(Message_TargetLock, "Souls.Message.TargetLock")
 		// 26.11.09 추가 - 활 차지 UI 메시지
 		UE_DEFINE_GAMEPLAY_TAG(Message_Bow_Charge, "Souls.Message.Bow.Charge")

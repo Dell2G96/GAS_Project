@@ -92,9 +92,14 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Finisher|Rule")
 	FName WarpTargetName = TEXT("FinisherWarp");
 
-private:
-	/** 실행 거리 내에서 피니셔 대상을 찾는다. 서버 권위 판정 — 분기 지점 ① */
+public:
+	/**
+	 * 실행 거리 내에서 피니셔 대상을 찾는다. 서버 권위 판정 — 분기 지점 ①
+	 * 26.11.30 수정 - public으로 이동: F 키 중재(ULeeGameplayAbility_Interact)가 처형 후보를 같은 규칙으로 찾는다
+	 */
 	AActor* FindFinisherTarget(const FGameplayAbilityActorInfo* ActorInfo, ELeeFinisherType& OutType) const;
+
+private:
 
 	/** AnimNotify(Event.Finisher.Damage) 수신 → 타겟에 데미지 GE 적용 */
 	UFUNCTION()

@@ -265,6 +265,8 @@ namespace MyTags
 
 		// ----- UI 메시지 채널 (GameplayMessageSubsystem) -----
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Message_Finisher_Prompt);
+		// 26.11.30 추가 - 처형 프롬프트 숨김 요청 (F에서 상호작용이 처형을 이겼을 때). GA_Interact가 보내고 W_FinishPrompt가 받는다
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Message_Finisher_PromptSuppressed);
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Message_TargetLock);
 		// 26.11.09 추가 - 활 차지 시작/종료 UI 메시지 (ULeeGameplayAbility_BowAim → ULeeBowChargeWidget)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Message_Bow_Charge);

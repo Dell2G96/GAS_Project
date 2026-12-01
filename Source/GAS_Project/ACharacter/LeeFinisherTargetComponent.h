@@ -41,6 +41,20 @@ struct FLeeFinisherPromptMessage
 };
 
 /**
+ * 26.11.30 추가 - 처형 프롬프트 숨김 요청 메시지.
+ * 채널: MyTags::Souls::Message_Finisher_PromptSuppressed (로컬 브로드캐스트).
+ * F 키에서 상호작용이 처형을 이기는 동안 true — 모든 W_FinishPrompt가 숨는다
+ */
+USTRUCT(BlueprintType)
+struct FLeeFinisherPromptSuppressMessage
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadWrite, Category = "Lee|Finisher")
+	bool bSuppressed = false;
+};
+
+/**
  * Enemy에 부착하는 처형/암살 후보 판정 컴포넌트 (레거시 CEnemyBase 수정 회피용).
  * Enemy Blueprint에서 캡슐 아래에 추가한다.
  *
