@@ -37,6 +37,17 @@ struct FLeeHitOverride
 	/** 26.11.12 추가 - 이 타격의 히트스톱 (AttackData.HitStop 대신 사용, 싱글 전용). 강공격 마지막 타 등을 더 길게 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HitOverride", meta = (EditCondition = "bOverrideHitStop"))
 	FLeeHitStopParams HitStop;
+
+	// 26.11.29 추가
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HitOverride", meta = (InlineEditConditionToggle))
+	bool bOverrideParryAngle = false;
+
+	/**
+	 * 26.11.29 추가 - 이 타격을 퍼펙트 가드했을 때 쓸 "칼이 들어온 쪽" 각도(도, 방어자 기준).
+	 * 0 = 방어자 오른쪽, 90 = 위, 180 = 왼쪽, -90 = 아래. 칼끝 움직임으로 자동 계산한 방향이 틀릴 때만 켠다
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HitOverride", meta = (EditCondition = "bOverrideParryAngle", ClampMin = "-180.0", ClampMax = "180.0"))
+	float ParryAngle = 90.0f;
 };
 
 UINTERFACE(MinimalAPI, meta = (CannotImplementInterfaceInBlueprint))

@@ -30,8 +30,7 @@ void UANS_WeaponTrace::NotifyBegin(USkeletalMeshComponent* MeshComp, UAnimSequen
 	}
 
 	FWeaponTraceRuntimeData& Data = RuntimeMap.FindOrAdd(MeshComp);
-	ResolveTraceSources(MeshComp, Data.Sources);
-	if (TraceSource == ELeeMeleeTraceSource::CharacterMesh && Data.Sources.IsEmpty())
+	ResolveTraceSources(MeshComp, Data.Sources);	if (TraceSource == ELeeMeleeTraceSource::CharacterMesh && Data.Sources.IsEmpty())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[WeaponTrace] Character Mesh 소켓/본 설정 확인: Mesh=%s Start=%s End=%s"),
 			*GetNameSafe(MeshComp), *BodyStartSocket.ToString(), *BodyEndSocket.ToString());
@@ -79,6 +78,25 @@ void UANS_WeaponTrace::NotifyTick(USkeletalMeshComponent* MeshComp, UAnimSequenc
 		if (!TraceMesh || !TraceMesh->DoesSocketExist(Source.StartSocket) || !TraceMesh->DoesSocketExist(Source.EndSocket)) continue;
 		const FVector Start = TraceMesh->GetSocketLocation(Source.StartSocket);
 		const FVector End = TraceMesh->GetSocketLocation(Source.EndSocket);
+		const FVector OwnerLocation = OwnerActor->GetActorLocation();
+
+		// 26.11.29 추가 - 첫 틱은 칼끝·공격자 위치만 기록하고 판정은 다음 틱부터 한다 (약 1프레임 늦게 시작).
+		// 첫 틱에 맞으면 비교할 이전 위치가 없어 칼이 움직인 방향(방향별 패리)을 구할 수 없기 때문.
+		// NotifyBegin에서 기록해도 같은 업데이트 안이라 위치가 같아 소용없다
+		if (!Source.bHasLastEnd)
+		{
+			Source.LastEnd = End;
+			Source.LastOwnerLocation = OwnerLocation;
+			Source.bHasLastEnd = true;
+			continue;
+		}
+
+		// 26.11.29 추가 - 지난 틱부터 이번 틱까지 칼끝이 "휘둘러진" 양.
+		// 공격자 몸의 이동(루트 모션·모션 워핑 전진)을 빼야 베기가 찌르기로 오판되지 않는다
+		const FVector SwingDelta = (End - Source.LastEnd) - (OwnerLocation - Source.LastOwnerLocation);
+		Source.LastEnd = End;
+		Source.LastOwnerLocation = OwnerLocation;
+
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(WeaponSocketTrace), false);
 		if (bIgnoreOwner) Params.AddIgnoredActor(OwnerActor);
 		for (const TWeakObjectPtr<AActor>& HitActor : Source.HitActors)
@@ -95,7 +113,7 @@ void UANS_WeaponTrace::NotifyTick(USkeletalMeshComponent* MeshComp, UAnimSequenc
 			AActor* HitActor = Hit.GetActor();
 			if (!HitActor || Source.HitActors.Contains(HitActor)) continue;
 			Source.HitActors.Add(HitActor);
-			HandleHit(OwnerActor, Hit);
+			HandleHit(OwnerActor, Hit, SwingDelta);
 		}
 	}
 }
@@ -239,7 +257,8 @@ UMeshComponent* UANS_WeaponTrace::ResolveWeaponMesh(USkeletalMeshComponent* Mesh
 }
 
 // 팀 필터 통과 시 ANS_ToggleTrace와 동일 규약으로 공격자에게 GameplayEvent 전송
-void UANS_WeaponTrace::HandleHit(AActor* OwnerActor, const FHitResult& HitResult) const
+// 26.11.29 수정 - 칼끝 이동(SwingDelta)이 있으면 TargetData[1](LocationInfo)에 실어 공격 GA가 패리 각도를 계산하게 한다
+void UANS_WeaponTrace::HandleHit(AActor* OwnerActor, const FHitResult& HitResult, const FVector& SwingDelta) const
 {
 	AActor* HitActor = HitResult.GetActor();
 	if (!HitActor) return;
@@ -280,6 +299,15 @@ void UANS_WeaponTrace::HandleHit(AActor* OwnerActor, const FHitResult& HitResult
 
 	FGameplayAbilityTargetData_SingleTargetHit* TargetData = new FGameplayAbilityTargetData_SingleTargetHit(HitResult);
 	Payload.TargetData.Add(TargetData);
+
+	// 26.11.29 추가 - [1] 칼끝 이동 방향 (월드 벡터를 TargetLocation에 싣는다 — Knockback 이벤트와 같은 방식)
+	if (!SwingDelta.IsNearlyZero())
+	{
+		FGameplayAbilityTargetData_LocationInfo* SwingData = new FGameplayAbilityTargetData_LocationInfo();
+		SwingData->TargetLocation.LocationType = EGameplayAbilityTargetingLocationType::LiteralTransform;
+		SwingData->TargetLocation.LiteralTransform.SetLocation(SwingDelta);
+		Payload.TargetData.Add(SwingData);
+	}
 
 	// 공격자(Owner)에게 전송 → GA_AttackMelee의 WaitGameplayEvent가 수신하여 데미지 GE 적용
 	UAbilitySystemBlueprintLibrary::SendGameplayEventToActor(OwnerActor, MyTags::Abilities::Enemy::Trace, Payload);

@@ -319,6 +319,8 @@ namespace MyTags
 		// 26.11.12 추가 - 히트스톱 시간(초)·속도 배율. 근접 공격 GA가 데미지 Spec에 싣고, ULeeDefenseComponent가 판정 결과에 따라 사용
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(SetByCaller_HitStopDuration);
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(SetByCaller_HitStopTimeScale);
+		// 26.11.29 추가 - 칼이 들어온 쪽 각도(도, 방어자 기준). 근접 공격 GA가 싣고, 퍼펙트 가드 때 방향별 패리 섹션 선택에 쓴다
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(SetByCaller_ParryAngle);
 
 		// ----- GameplayCue -----
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(GameplayCue_FinishIndicator);

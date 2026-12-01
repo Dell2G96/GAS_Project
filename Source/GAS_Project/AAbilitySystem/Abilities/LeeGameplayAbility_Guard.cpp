@@ -8,6 +8,7 @@
 #include "GAS_Project/MyTags.h"
 #include "GAS_Project/LeeLogChannels.h"
 #include "GAS_Project/_Souls/Abilities/LeeSoulsStatSet.h"
+#include "GAS_Project/ACharacter/LeeDefenseComponent.h"
 
 // 생성자 — Hold형 입력 정책 + 태그/그룹 설정
 ULeeGameplayAbility_Guard::ULeeGameplayAbility_Guard(const FObjectInitializer& ObjectInitializer)
@@ -126,38 +127,39 @@ void ULeeGameplayAbility_Guard::OnGuardHitEventReceived(FGameplayEventData /*Pay
 	PlayGuardMontage(GuardFlinchMontage, GuardHitSection);
 }
 
-// 퍼펙트 가드 — 패리 몽타주(연속 성공 시 섹션 번갈이) + 반격 윈도우 GE 적용 (공격자 처리는 DefenseComponent 담당)
-// 26.11.26 수정 - 락온 스탠스 분기 대신 PickParrySection()으로 섹션 선택
-void ULeeGameplayAbility_Guard::OnPerfectGuardEventReceived(FGameplayEventData /*Payload*/)
+// 퍼펙트 가드 — 방향별 패리 몽타주 + 반격 윈도우 GE 적용 (공격자 처리는 DefenseComponent 담당)
+// 26.11.29 수정 - 이벤트 EventMagnitude(칼이 들어온 쪽 각도, 서버가 정한 값)로 섹션 선택
+void ULeeGameplayAbility_Guard::OnPerfectGuardEventReceived(FGameplayEventData Payload)
 {
-	PlayGuardMontage(GuardParryMontage, PickParrySection());
+	PlayGuardMontage(GuardParryMontage, PickParrySection(Payload.EventMagnitude));
 
 	// 반격 윈도우는 가드 종료 후에도 남아야 하므로 핸들을 보관하지 않는다 (Duration 만료에 맡김)
 	ApplyDurationEffect(CounterWindowEffect, CounterWindowDuration);
 }
 
-// 26.11.26 추가 - 퍼펙트 가드 섹션 선택.
-// 이전 성공 뒤 ParryComboResetTime 안이면 다음 섹션, 넘었으면 첫 섹션부터 시작한다.
-// 번호·시각은 활성화 때 지우지 않는다 — 퍼펙트 가드는 공격마다 가드를 뗐다 누르므로 뗐다 눌러도 이어져야 한다
-FName ULeeGameplayAbility_Guard::PickParrySection()
+// 26.11.29 수정 - 퍼펙트 가드 섹션 선택: 들어온 각도와 가장 가까운 ParryDirectionSections 줄.
+// 각도가 없거나(NoParryAngle) 표가 비어 있으면 DefaultParrySection
+FName ULeeGameplayAbility_Guard::PickParrySection(float Angle) const
 {
-	if (ParrySections.Num() == 0)
+	FName Section = DefaultParrySection;
+
+	if (ULeeDefenseComponent::HasParryAngle(Angle))
 	{
-		return NAME_None;
+		float BestDelta = TNumericLimits<float>::Max();
+		for (const FLeeParryDirectionSection& Entry : ParryDirectionSections)
+		{
+			// -180/180 경계를 넘는 차이도 짧은 쪽으로 잰다 (예: 170과 -170은 20도 차이)
+			const float Delta = FMath::Abs(FMath::FindDeltaAngleDegrees(Angle, Entry.Angle));
+			if (Delta < BestDelta)
+			{
+				BestDelta = Delta;
+				Section = Entry.Section;
+			}
+		}
 	}
 
-	const UWorld* World = GetWorld();
-	const float Now = World ? World->GetTimeSeconds() : 0.0f;
-	if (Now - LastParryTime > ParryComboResetTime)
-	{
-		NextParrySectionIndex = 0;
-	}
-	LastParryTime = Now;
-
-	const FName Section = ParrySections[NextParrySectionIndex % ParrySections.Num()];
-	NextParrySectionIndex = (NextParrySectionIndex + 1) % ParrySections.Num();
-
-	UE_LOG(LogLee, Log, TEXT("[Guard] 퍼펙트 가드 섹션 = %s (%s)"),
+	UE_LOG(LogLee, Log, TEXT("[Guard] 퍼펙트 가드 각도 = %s → 섹션 = %s (%s)"),
+		ULeeDefenseComponent::HasParryAngle(Angle) ? *FString::Printf(TEXT("%.0f"), Angle) : TEXT("없음"),
 		*Section.ToString(), GetActorInfo().IsNetAuthority() ? TEXT("Server") : TEXT("Client"));
 	return Section;
 }

@@ -113,6 +113,11 @@ private:
 		FName EndSocket;
 		// 선택된 무기별로 대상당 1회. 서로 다른 무기의 적중은 별도로 허용한다.
 		TSet<TWeakObjectPtr<AActor>> HitActors;
+		// 26.11.29 추가 - 지난 틱의 끝(칼끝) 위치·공격자 위치. 맞은 순간 칼이 휘둘러진 방향(방향별 패리)을 구하는 데 쓴다
+		// bHasLastEnd가 false인 첫 틱은 기록만 하고 판정하지 않는다
+		FVector LastEnd = FVector::ZeroVector;
+		FVector LastOwnerLocation = FVector::ZeroVector;
+		bool bHasLastEnd = false;
 	};
 	struct FWeaponTraceRuntimeData
 	{
@@ -136,6 +141,7 @@ private:
 	friend class FLeeDualWeaponTraceTest;
 
 	// 히트 대상에 규약대로 GameplayEvent 전송(팀 필터 포함)
-	void HandleHit(AActor* OwnerActor, const FHitResult& HitResult) const;
+	// 26.11.29 수정 - SwingDelta(지난 틱→이번 틱 칼끝 이동, 월드)를 TargetData[1]에 함께 싣는다. 0이면 싣지 않음
+	void HandleHit(AActor* OwnerActor, const FHitResult& HitResult, const FVector& SwingDelta) const;
 };
 

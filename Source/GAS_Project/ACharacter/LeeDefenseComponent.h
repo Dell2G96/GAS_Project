@@ -33,6 +33,18 @@ public:
 	/** 가드 유효범위(half-angle, 정면 기준 좌우 각각 허용 각도)를 반환 */
 	float GetGuardValidAngleDeg() const { return GuardValidAngleDeg; }
 
+	/** 26.11.29 추가 - "패리 각도 없음" 값 (찌르기·투사체·칼끝 이동을 모르는 타격). 퍼펙트 가드 이벤트 EventMagnitude에 이 값이 오면 기본 섹션 */
+	static constexpr float NoParryAngle = 1000.0f;
+
+	/** 26.11.29 추가 - 실제 각도(-180~180)인지 */
+	static bool HasParryAngle(float Angle) { return FMath::Abs(Angle) <= 180.0f; }
+
+	/**
+	 * 26.11.29 추가 - 칼끝 이동(월드 벡터)을 방어자 기준 "칼이 들어온 쪽" 각도(도)로 바꾼다.
+	 * 0 = 오른쪽, 90 = 위, 180 = 왼쪽, -90 = 아래. 이동이 없거나 찌르기(앞뒤 이동이 더 큼)면 NoParryAngle
+	 */
+	static float ComputeParryAngle(const AActor* Defender, const FVector& SwingDelta);
+
 	/**
 	 * [서버] 그로기 진입의 유일한 입구 — GE_Groggy 적용 + PostureBreak 이벤트 발송.
 	 * 단, 가드브레이크/패리당함 연출 중이면 즉시 진입하지 않고 예약만 해둔다
@@ -138,11 +150,12 @@ private:
 	static void SendGameplayEventTo(AActor* TargetActor, const FGameplayTag& EventTag, AActor* InstigatorActor, float Magnitude = 0.0f);
 
 	/** 26.11.03 - [서버] 원격 플레이어 오너면 같은 이벤트를 소유 클라이언트에도 보낸다 (가드 플린치/패리 몽타주를 클라 인스턴스가 직접 재생하도록) */
-	void SendEventToOwningClient(const FGameplayTag& EventTag, AActor* InstigatorActor);
+	// 26.11.29 수정 - Magnitude 추가 (퍼펙트 가드의 패리 각도를 서버와 같은 값으로 클라에 전달)
+	void SendEventToOwningClient(const FGameplayTag& EventTag, AActor* InstigatorActor, float Magnitude = 0.0f);
 
-	/** 26.11.03 - [클라이언트] 서버가 보낸 방어 이벤트를 로컬 오너에게 발송 */
+	/** 26.11.03 - [클라이언트] 서버가 보낸 방어 이벤트를 로컬 오너에게 발송. 26.11.29 - Magnitude 추가 */
 	UFUNCTION(Client, Reliable)
-	void Client_SendDefenseEvent(FGameplayTag EventTag, AActor* InstigatorActor);
+	void Client_SendDefenseEvent(FGameplayTag EventTag, AActor* InstigatorActor, float Magnitude);
 
 	UAbilitySystemComponent* GetOwnerASC() const;
 

@@ -17,6 +17,7 @@
 #include "GAS_Project/LeeLogChannels.h"
 #include "GAS_Project/AAI/LeeTargetSelectionComponent.h"
 #include "GAS_Project/_Souls/Abilities/LeeSoulsStatSet.h"
+#include "GAS_Project/ACharacter/LeeDefenseComponent.h"
 #include "LeeHitOverride.h"
 
 ULeeGameplayAbility_AttackMelee::ULeeGameplayAbility_AttackMelee(const FObjectInitializer& ObjectInitializer)
@@ -717,6 +718,22 @@ void ULeeGameplayAbility_AttackMelee::OnTraceEventReceived(FGameplayEventData Pa
 		// 26.11.12 추가 - 히트스톱 값을 Spec에 싣는다. 실제 적용 여부(판정 결과·싱글 여부)는 피격자의 ULeeDefenseComponent가 정한다
 		SpecHandle.Data->SetSetByCallerMagnitude(MyTags::Souls::SetByCaller_HitStopDuration, HitStop.Duration);
 		SpecHandle.Data->SetSetByCallerMagnitude(MyTags::Souls::SetByCaller_HitStopTimeScale, HitStop.TimeScale);
+
+		// 26.11.29 추가 - 방향별 패리용 "칼이 들어온 쪽" 각도. 노티파이 Override가 우선, 아니면 칼끝 이동(TargetData[1])으로 계산.
+		// 방향을 모르면 싣지 않는다 (피격자 DefenseComponent가 없으면 NoParryAngle로 읽어 기본 섹션을 쓴다)
+		float ParryAngle = ULeeDefenseComponent::NoParryAngle;
+		if (HitOverride && HitOverride->bOverrideParryAngle)
+		{
+			ParryAngle = HitOverride->ParryAngle;
+		}
+		else if (const FGameplayAbilityTargetData* SwingData = Payload.TargetData.Get(1))
+		{
+			ParryAngle = ULeeDefenseComponent::ComputeParryAngle(HitActor, SwingData->GetEndPoint());
+		}
+		if (ULeeDefenseComponent::HasParryAngle(ParryAngle))
+		{
+			SpecHandle.Data->SetSetByCallerMagnitude(MyTags::Souls::SetByCaller_ParryAngle, ParryAngle);
+		}
 
 		// 공격 속성 태그 전달 (DamageType_ParryCounter와 동일한 DynamicAssetTag 패턴)
 		for (const FGameplayTag& DamageTypeTag : CurrentAttackData.DamageTypeTags)

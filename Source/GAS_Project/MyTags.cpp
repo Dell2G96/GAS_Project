@@ -290,6 +290,7 @@ namespace MyTags
 		UE_DEFINE_GAMEPLAY_TAG(SetByCaller_Duration, "Souls.SetByCaller.Duration")
 		UE_DEFINE_GAMEPLAY_TAG(SetByCaller_HitStopDuration, "Souls.SetByCaller.HitStop.Duration")
 		UE_DEFINE_GAMEPLAY_TAG(SetByCaller_HitStopTimeScale, "Souls.SetByCaller.HitStop.TimeScale")
+		UE_DEFINE_GAMEPLAY_TAG(SetByCaller_ParryAngle, "Souls.SetByCaller.ParryAngle")	// 26.11.29 추가
 
 		// ----- GameplayCue -----
 		UE_DEFINE_GAMEPLAY_TAG(GameplayCue_FinishIndicator, "GameplayCue.Souls.FinishIndicator")

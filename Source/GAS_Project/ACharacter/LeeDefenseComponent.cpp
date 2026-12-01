@@ -195,8 +195,11 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 		// 26.11.12 추가 - 막은 지점에 퍼펙트 가드 불꽃·금속음, 막은 플레이어 화면 흔들림 (모든 클라이언트에 복제)
 		ExecuteHitImpactCue(EffectSpec, Attacker, MyTags::Souls::GameplayCue_Guard_Perfect);
 
-		SendGameplayEventTo(Owner, MyTags::Souls::Event_Defense_PerfectGuard, Attacker);
-		SendEventToOwningClient(MyTags::Souls::Event_Defense_PerfectGuard, Attacker);
+		// 26.11.29 추가 - 칼이 들어온 쪽 각도(공격 GA가 Spec에 실음, 없으면 NoParryAngle)를 서버·소유 클라에 같은 값으로 보낸다
+		// → 가드 어빌리티가 이 각도로 방향별 패리 섹션을 고르므로 두 화면의 동작이 같다
+		const float ParryAngle = EffectSpec->GetSetByCallerMagnitude(MyTags::Souls::SetByCaller_ParryAngle, /*WarnIfNotFound*/false, NoParryAngle);
+		SendGameplayEventTo(Owner, MyTags::Souls::Event_Defense_PerfectGuard, Attacker, ParryAngle);
+		SendEventToOwningClient(MyTags::Souls::Event_Defense_PerfectGuard, Attacker, ParryAngle);
 
 		UAbilitySystemComponent* AttackerASC =
 			Attacker ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Attacker) : nullptr;
@@ -706,7 +709,7 @@ void ULeeDefenseComponent::SendGameplayEventTo(AActor* TargetActor, const FGamep
 
 // [서버] 오너가 원격 플레이어면 같은 이벤트를 소유 클라이언트로 전달 — 로컬 클라는 서버가 복제한 몽타주를 무시하므로
 // 가드 어빌리티의 클라 인스턴스가 이 이벤트를 받아 플린치/패리 몽타주를 직접 재생해야 본인 화면에 보인다
-void ULeeDefenseComponent::SendEventToOwningClient(const FGameplayTag& EventTag, AActor* InstigatorActor)
+void ULeeDefenseComponent::SendEventToOwningClient(const FGameplayTag& EventTag, AActor* InstigatorActor, float Magnitude)
 {
 	const APawn* OwnerPawn = Cast<APawn>(GetOwner());
 	if (!OwnerPawn || !OwnerPawn->IsPlayerControlled() || OwnerPawn->IsLocallyControlled())
@@ -715,13 +718,37 @@ void ULeeDefenseComponent::SendEventToOwningClient(const FGameplayTag& EventTag,
 		return;
 	}
 
-	Client_SendDefenseEvent(EventTag, InstigatorActor);
+	Client_SendDefenseEvent(EventTag, InstigatorActor, Magnitude);
 }
 
 // [클라이언트] 서버가 판정한 방어 이벤트를 로컬 오너에게 발송 (판정 자체는 서버 권위 그대로)
-void ULeeDefenseComponent::Client_SendDefenseEvent_Implementation(FGameplayTag EventTag, AActor* InstigatorActor)
+// 26.11.29 수정 - 서버가 정한 Magnitude(패리 각도 등)를 그대로 싣는다
+void ULeeDefenseComponent::Client_SendDefenseEvent_Implementation(FGameplayTag EventTag, AActor* InstigatorActor, float Magnitude)
 {
-	SendGameplayEventTo(GetOwner(), EventTag, InstigatorActor);
+	SendGameplayEventTo(GetOwner(), EventTag, InstigatorActor, Magnitude);
+}
+
+// 26.11.29 추가 - 칼끝 이동 → 방어자 기준 "칼이 들어온 쪽" 각도 (0 = 오른쪽, 90 = 위, 180 = 왼쪽, -90 = 아래)
+float ULeeDefenseComponent::ComputeParryAngle(const AActor* Defender, const FVector& SwingDelta)
+{
+	if (!Defender || SwingDelta.IsNearlyZero())
+	{
+		return NoParryAngle;
+	}
+
+	// 칼이 출발한 쪽 = 이동 방향의 반대
+	const FVector From = -SwingDelta;
+	const float Right = FVector::DotProduct(From, Defender->GetActorRightVector());
+	const float Up = FVector::DotProduct(From, FVector::UpVector);
+	const float Forward = FVector::DotProduct(From, Defender->GetActorForwardVector());
+
+	// 찌르기 — 좌우·상하 움직임보다 앞뒤(방어자 쪽으로 파고드는) 움직임이 크면 방향을 정하지 않는다
+	if (FMath::Sqrt(Right * Right + Up * Up) < FMath::Abs(Forward))
+	{
+		return NoParryAngle;
+	}
+
+	return FMath::RadiansToDegrees(FMath::Atan2(Up, Right));
 }
 
 UAbilitySystemComponent* ULeeDefenseComponent::GetOwnerASC() const
