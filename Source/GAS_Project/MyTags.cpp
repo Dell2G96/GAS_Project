@@ -124,6 +124,7 @@ namespace MyTags
 		UE_DEFINE_GAMEPLAY_TAG(Ability_MagicShield, "Souls.Abilities.MagicShield")
 		UE_DEFINE_GAMEPLAY_TAG(Ability_Knockback, "Souls.Abilities.Knockback")
 		UE_DEFINE_GAMEPLAY_TAG(Ability_ZoneForce, "Souls.Abilities.ZoneForce")
+		UE_DEFINE_GAMEPLAY_TAG(Ability_ShieldPushed, "Souls.Abilities.ShieldPushed")
 		UE_DEFINE_GAMEPLAY_TAG(Ability_Type_Action_BowAim, "Souls.Ability.Type.Action.BowAim")
 		UE_DEFINE_GAMEPLAY_TAG(Ability_Type_Action_BowFire, "Souls.Ability.Type_Action.BowFire")
 		UE_DEFINE_GAMEPLAY_TAG(Ability_Behavior_SurvivesDeath, "Souls.Ability.Behavior.SurvivesDeath")
@@ -172,6 +173,7 @@ namespace MyTags
 		UE_DEFINE_GAMEPLAY_TAG(Status_Airborne, "Souls.Status.Airborne")
 		UE_DEFINE_GAMEPLAY_TAG(Status_Airborne_Down, "Souls.Status.Airborne.Down")
 		UE_DEFINE_GAMEPLAY_TAG(Status_DownGroggy, "Souls.Status.DownGroggy")
+		UE_DEFINE_GAMEPLAY_TAG(Status_ShieldPushed, "Souls.Status.ShieldPushed")
 
 		// ----- 상태 - 처형/암살 (피니셔) -----
 		UE_DEFINE_GAMEPLAY_TAG(Status_Groggy, "Souls.Status.Groggy")
@@ -229,6 +231,9 @@ namespace MyTags
 		UE_DEFINE_GAMEPLAY_TAG(Event_Combat_ZoneForce, "Souls.Events.Combat.ZoneForce")
 		UE_DEFINE_GAMEPLAY_TAG(Event_Combat_Launch, "Souls.Events.Combat.Launch")
 		UE_DEFINE_GAMEPLAY_TAG(Event_Combat_AirHit, "Souls.Events.Combat.AirHit")
+		UE_DEFINE_GAMEPLAY_TAG(Event_Combat_ShieldPush, "Souls.Events.Combat.ShieldPush")
+		UE_DEFINE_GAMEPLAY_TAG(Event_Combat_ShieldPushRelease, "Souls.Events.Combat.ShieldPushRelease")
+		UE_DEFINE_GAMEPLAY_TAG(Event_Combat_ShieldPushHit, "Souls.Events.Combat.ShieldPushHit")
 		// 26.10.30 추가 - 에스트 회복 시점 이벤트 (AnimNotify → GA_DrinkEstus)
 		UE_DEFINE_GAMEPLAY_TAG(Event_Estus_Heal, "Souls.Events.Estus.Heal")
 

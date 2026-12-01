@@ -122,6 +122,8 @@ namespace MyTags
 		// 26.11.29 추가 - 넉백·장판 힘(루트모션 이동) 어빌리티 식별 태그 (띄우기 시작 시 취소·차단용)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_Knockback);
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_ZoneForce);
+		// 26.12.01 추가 - 방패에 붙잡혀 밀려가는 피해자 어빌리티 식별 태그 (ULeeGameplayAbility_ShieldPushed)
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_ShieldPushed);
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_Type_Action_BowAim)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_Type_Action_BowFire)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_Behavior_SurvivesDeath)
@@ -180,6 +182,8 @@ namespace MyTags
 		// 26.11.29 추가 - 누운 채 그로기 (누운 그로기 몽타주 재생 중). 누운 처형 선택에 사용.
 		// Status.Groggy의 자식으로 두지 않는다 — 자식이면 그로기 GE가 끝나도 Status.Groggy가 남은 것으로 판정된다
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_DownGroggy);
+		// 26.12.01 추가 - 방패에 붙잡혀 밀려가는 중 (ULeeGameplayAbility_ShieldPushed의 ActivationOwnedTags)
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_ShieldPushed);
 
 		// ----- 상태 - 처형/암살 (피니셔) -----
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_Groggy);
@@ -244,6 +248,11 @@ namespace MyTags
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Event_Combat_Launch);
 		// 26.11.29 추가 - 공중에 뜬 상태에서 맞음 (ULeeDefenseComponent → 실행 중인 ULeeGameplayAbility_Airborne, 살짝 다시 띄움)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Event_Combat_AirHit);
+		// 26.12.01 추가 - 방패 밀치기 잡기/놓기 (LeeAnimNotifyState_ShieldPush → 피해자 ULeeGameplayAbility_ShieldPushed)
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Event_Combat_ShieldPush);
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Event_Combat_ShieldPushRelease);
+		// 26.12.01 추가 - 잡혀 있는 동안 몸에 맞음 (ULeeDefenseComponent → ULeeGameplayAbility_ShieldPushed, 밀림 몽타주 다시 재생)
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Event_Combat_ShieldPushHit);
 
 		// ----- 이벤트 - 에스트 -----
 		// 26.10.30 추가 - 회복 시점 — 에스트 몽타주의 AnimNotify가 발사, GA_DrinkEstus가 수신해 회복 GE 적용

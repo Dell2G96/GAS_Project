@@ -283,6 +283,13 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 			return;
 		}
 
+		// 26.12.01 추가 - 방패에 붙잡혀 밀려가는 중이면 가드 자세 그대로 두고 플린치는 생략한다
+		// (플린치가 반복 데미지마다 다시 재생되고, 그 루트모션이 밀치기 이동을 덮어쓰기 때문)
+		if (OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_ShieldPushed))
+		{
+			return;
+		}
+
 		// 같은 피격으로 이미 가드 브레이크됐다면 플린치는 생략 (브레이크 몽타주가 우선).
 		// 그로기 GE는 브레이크 몽타주가 끝난 뒤에 붙으므로, 태그 대신 연출 진행 플래그로 판정한다.
 		if (!bReactionInProgress && !OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_Groggy))
@@ -344,6 +351,16 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 		// 그로기 태그는 남았는데 서 있는(처형만 가능한) 어긋난 상태가 된다.
 		if (OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_Groggy))
 		{
+			return;
+		}
+
+		// 26.12.01 추가 - 방패에 붙잡혀 밀려가는 중이면 경직 대신 ShieldPushed 어빌리티에 알려 밀림 몽타주를 다시 재생시킨다
+		// (경직 몽타주는 루트모션이 밀치기 이동을 덮어써 방패에서 떨어지게 만들기 때문)
+		// 서버·소유 클라이언트 양쪽에서 어빌리티가 돌기 때문에 두 곳에 보낸다 (가드 피격 이벤트와 같은 방식)
+		if (OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_ShieldPushed))
+		{
+			SendGameplayEventTo(Owner, MyTags::Souls::Event_Combat_ShieldPushHit, Attacker);
+			SendEventToOwningClient(MyTags::Souls::Event_Combat_ShieldPushHit, Attacker);
 			return;
 		}
 
