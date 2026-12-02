@@ -13,6 +13,7 @@
 
 #include "GAS_Project/MyTags.h"
 #include "GAS_Project/AAbilitySystem/LeeAbilitySystemComponent.h"
+#include "GAS_Project/AAbilitySystem/Abilities/LeeGameplayAbility_PlayerAttackMelee.h"
 #include "GAS_Project/ACamera/LeeCameraComponent.h"
 #include "GAS_Project/ACamera/LeeCameraMode.h"
 #include "GAS_Project/ACharacter/LeeTargetLockComponent.h"
@@ -396,6 +397,12 @@ void ULeeHeroComponent::Input_Move(const FInputActionValue& InputActionValue)
 		const FVector2D Value = InputActionValue.Get<FVector2D>();
 		const FRotator MovementRotation(0.f, Controller->GetControlRotation().Yaw,0.f );
 
+		// 26.11.29 추가 - 공격 몽타주의 이동 취소 구간에서 방향키가 들어오면 공격을 끊고 바로 이동한다
+		if (!Value.IsNearlyZero())
+		{
+			TryMoveCancelAttack();
+		}
+
 		if (Value.X != 0.f)
 		{
 			const FVector MovementDirection = MovementRotation.RotateVector(FVector::RightVector);
@@ -467,6 +474,35 @@ void ULeeHeroComponent::Input_QuickSlot1(const FInputActionValue& InputActionVal
 void ULeeHeroComponent::Input_QuickSlot2(const FInputActionValue& InputActionValue)
 {
 	SelectQuickSlot(1);
+}
+
+// 26.11.29 추가 - 이동 취소 구간이면 실행 중인 플레이어 근접 공격(bAllowMoveCancel 켜진 것)에 이동 취소를 요청한다
+void ULeeHeroComponent::TryMoveCancelAttack()
+{
+	const APawn* Pawn = GetPawn<APawn>();
+	const ULeePawnExtensionComponent* PawnExtComp = Pawn ? ULeePawnExtensionComponent::FindPawnExtensionComponent(Pawn) : nullptr;
+	ULeeAbilitySystemComponent* LeeASC = PawnExtComp ? PawnExtComp->GetLeeAbilitySystemComponent() : nullptr;
+	if (!LeeASC || !LeeASC->HasMatchingGameplayTag(MyTags::Souls::Status_MoveCancelable))
+	{
+		return;
+	}
+
+	// 공격 어빌리티는 InstancedPerActor라 스펙의 기본 인스턴스가 실행 중인 인스턴스다
+	for (const FGameplayAbilitySpec& Spec : LeeASC->GetActivatableAbilities())
+	{
+		if (!Spec.IsActive())
+		{
+			continue;
+		}
+
+		if (ULeeGameplayAbility_PlayerAttackMelee* Attack = Cast<ULeeGameplayAbility_PlayerAttackMelee>(Spec.GetPrimaryInstance()))
+		{
+			if (Attack->TryMoveCancel())
+			{
+				return;
+			}
+		}
+	}
 }
 
 // 3번 키 → 퀵바 세 번째 슬롯 무기 선택

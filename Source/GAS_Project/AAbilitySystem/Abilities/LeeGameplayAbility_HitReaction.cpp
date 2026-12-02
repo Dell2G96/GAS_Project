@@ -24,6 +24,10 @@ ULeeGameplayAbility_HitReaction::ULeeGameplayAbility_HitReaction(const FObjectIn
 	// 스태미나 고갈 등 다른 경로에서 리액션 이벤트가 와도 넉다운 중에는 재생하지 않는다.
 	ActivationBlockedTags.AddTag(MyTags::Souls::Status_Downed);
 
+	// 26.11.29 추가 - 리액션 몽타주 재생 중 표시. 공격 어빌리티(AttackMelee·EnemyRangedAttack)가 이 태그로 막혀
+	// 피격 직후 AI가 바로 공격해 피격 모션을 끊던 문제(공격 Exclusive_Blocking이 피격 Exclusive_Replaceable을 취소)를 막는다
+	ActivationOwnedTags.AddTag(MyTags::Souls::Status_HitReact);
+
 	// 리액션 중 새 리액션 이벤트가 오면 기존 인스턴스를 재활성화 (예: 패리당함 직후 체간 붕괴)
 	bRetriggerInstancedAbility = true;
 
@@ -141,6 +145,10 @@ void ULeeGameplayAbility_HitReaction::ActivateAbility(
 		}
 	}
 
+	// [임시 진단 26.11.29] 신오비 피격 애니메이션 미재생 원인 추적 — 원인 확인 후 [HitDiag] 로그 전부 삭제
+	UE_LOG(LogTemp, Warning, TEXT("[HitDiag] %s HitReaction 활성 Event=%s Montage=%s Section=%s"),
+		*GetNameSafe(Avatar), *TriggerEventData->EventTag.ToString(), *GetNameSafe(SelectedMontage), *StartSection.ToString());
+
 	// 몽타주 재생 — 모든 종료 경로가 OnMontageFinished로 수렴
 	UAbilityTask_PlayMontageAndWait* MontageTask =
 		UAbilityTask_PlayMontageAndWait::CreatePlayMontageAndWaitProxy(
@@ -172,6 +180,10 @@ void ULeeGameplayAbility_HitReaction::EndAbility(
 	bool bReplicateEndAbility,
 	bool bWasCancelled)
 {
+	// [임시 진단 26.11.29] 종료 시점 — 활성 직후 Cancelled=1이면 다른 어빌리티가 바로 끊은 것
+	UE_LOG(LogTemp, Warning, TEXT("[HitDiag] %s HitReaction 종료 Event=%s Cancelled=%d"),
+		*GetNameSafe(ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr), *ActiveEventTag.ToString(), bWasCancelled ? 1 : 0);
+
 	if (AActor* Avatar = ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr)
 	{
 		if (UMotionWarpingComponent* MotionWarping = Avatar->FindComponentByClass<UMotionWarpingComponent>())

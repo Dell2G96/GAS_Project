@@ -46,6 +46,9 @@ ULeeGameplayAbility_AttackMelee::ULeeGameplayAbility_AttackMelee(const FObjectIn
 	ActivationBlockedTags.AddTag(MyTags::Souls::Status_Groggy);
 	// 26.11.25 추가 - 패리당한 뒤 대기 시간 동안 공격하지 않는다 (일반 Enemy만 이 태그를 받는다)
 	ActivationBlockedTags.AddTag(MyTags::Souls::Status_ParryRecovery);
+	// 26.11.29 추가 - 피격 리액션 몽타주 재생 중에는 공격을 시작하지 않는다 (Enemy·플레이어 공통).
+	// 이전엔 피격 직후 시작한 공격(Exclusive_Blocking)이 피격 리액션(Exclusive_Replaceable)을 바로 취소해 피격 모션이 0.15초 만에 끊겼다
+	ActivationBlockedTags.AddTag(MyTags::Souls::Status_HitReact);
 
 	// 26.11.06 추가 - 부활 중 공격 입력 → 부활을 끊고 공격 (적은 부활 어빌리티가 없어 영향 없음)
 	CancelAbilitiesWithTag.AddTag(MyTags::Souls::Ability_Revive);

@@ -31,6 +31,8 @@ ULeeGameplayAbility_EnemyRangedAttack::ULeeGameplayAbility_EnemyRangedAttack(con
 	ActivationBlockedTags.AddTag(MyTags::Souls::Status_Groggy);
 	// 26.11.25 추가 - 패리당한 뒤 대기 시간 동안 공격하지 않는다
 	ActivationBlockedTags.AddTag(MyTags::Souls::Status_ParryRecovery);
+	// 26.11.29 추가 - 피격 리액션 몽타주 재생 중에는 공격을 시작하지 않는다 (피격 모션을 공격이 끊지 않도록)
+	ActivationBlockedTags.AddTag(MyTags::Souls::Status_HitReact);
 
 	FireEventTag = MyTags::Souls::Event_Attack_Fire;
 }

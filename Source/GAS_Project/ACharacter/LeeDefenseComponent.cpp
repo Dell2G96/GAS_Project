@@ -119,6 +119,10 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 
 	const FGameplayTagContainer& ResultTags = EffectSpec->GetDynamicAssetTags();
 
+	// [임시 진단 26.11.29] 모든 데미지 판정 결과 (가드·쉴드·회피 등 어느 분기로 갔는지)
+	UE_LOG(LogLee, Warning, TEXT("[HitDiag] %s 판정 결과 HP=%.1f ResultTags=%s"),
+		*GetNameSafe(Owner), NewValue, *ResultTags.ToStringSimple());
+
 	// 공격자 액터 — 히트리액션 방향/모션워핑 계산에는 실제 월드 위치가 있는 폰(아바타)이 필요하다.
 	// Player는 ASC가 PlayerState에 있어 EffectInstigator가 PlayerState(월드 위치 없음)이므로,
 	// 인스티게이터 ASC의 아바타(폰)를 최우선으로 사용한다. (Enemy는 Pawn ASC라 그대로 폰)
@@ -316,15 +320,24 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 		// 넉다운 진입 타격도 임시 HP가 채워진 뒤 여기에 도달하므로 상태 태그로 경직을 막는다.
 		if (OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_Downed))
 		{
+			UE_LOG(LogLee, Warning, TEXT("[HitDiag] %s → 넉다운 중이라 종료"), *GetNameSafe(Owner));
 			return;
 		}
 
 		const bool bHeavyHit = ResultTags.HasTagExact(MyTags::Souls::DamageType_Attack_Heavy);
 
+		// [임시 진단 26.11.29] 신오비 피격 애니메이션 미재생 원인 추적 — 원인 확인 후 [HitDiag] 로그 전부 삭제
+		UE_LOG(LogLee, Warning, TEXT("[HitDiag] %s 일반 피격 진입 Heavy=%d Launch=%d Stamina=%.1f Tags=%s"),
+			*GetNameSafe(Owner), bHeavyHit ? 1 : 0,
+			ResultTags.HasTagExact(MyTags::Souls::DamageType_Attack_Launch) ? 1 : 0,
+			OwnerASC->GetNumericAttribute(ULeeSoulsStatSet::GetStaminaAttribute()),
+			*OwnerASC->GetOwnedGameplayTags().ToStringSimple());
+
 		// 26.11.29 추가 - 띄우기(Air Combo): 떠 있는 동안의 피격과 띄우기 공격을 먼저 처리한다.
 		// 스태미나 0 그로기 검사보다 앞에 둔다 — 띄워진 동안 스태미나가 0이면 착지하는 순간 그로기가 된다 (ULeeGameplayAbility_Airborne)
 		if (HandleAirborneHit(OwnerASC, ResultTags, Attacker, bHeavyHit))
 		{
+			UE_LOG(LogLee, Warning, TEXT("[HitDiag] %s → HandleAirborneHit에서 종료"), *GetNameSafe(Owner));
 			return;
 		}
 
@@ -335,6 +348,7 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 		if (!OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_Groggy)
 			&& OwnerASC->GetNumericAttribute(ULeeSoulsStatSet::GetStaminaAttribute()) <= 0.0f)
 		{
+			UE_LOG(LogLee, Warning, TEXT("[HitDiag] %s → 스태미나 0 그로기 경로로 종료"), *GetNameSafe(Owner));
 			EnterGroggy(Attacker);
 			return;
 		}
@@ -343,6 +357,7 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 		// (취소까지 건너뛰어야 "몽타주는 안 나오는데 공격만 끊기는" 문제가 생기지 않는다)
 		if (IsStaggerBlockedBySuperArmor(OwnerASC, bHeavyHit))
 		{
+			UE_LOG(LogLee, Warning, TEXT("[HitDiag] %s → 슈퍼아머로 종료"), *GetNameSafe(Owner));
 			return;
 		}
 
@@ -351,6 +366,7 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 		// 그로기 태그는 남았는데 서 있는(처형만 가능한) 어긋난 상태가 된다.
 		if (OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_Groggy))
 		{
+			UE_LOG(LogLee, Warning, TEXT("[HitDiag] %s → 그로기 중이라 종료"), *GetNameSafe(Owner));
 			return;
 		}
 
@@ -372,6 +388,7 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 				|| ResultTags.HasTagExact(MyTags::Souls::DamageType_Attack_PerfectGuardOnly))
 			&& OwnerASC->HasMatchingGameplayTag(MyTags::Souls::Status_Guard_Active))
 		{
+			UE_LOG(LogLee, Warning, TEXT("[HitDiag] %s → 가드불가 피격이라 GuardBreak 이벤트로 대체"), *GetNameSafe(Owner));
 			SendGameplayEventTo(Owner, MyTags::Souls::Event_Combat_GuardBreak, Attacker);
 			return;
 		}
@@ -380,6 +397,20 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 			? MyTags::Souls::Event_Combat_HitReactHeavy
 			: MyTags::Souls::Event_Combat_HitReact;
 		SendGameplayEventTo(Owner, HitReactEventTag, Attacker);
+
+		// [임시 진단 26.11.29] 이벤트 발송 직후 HitReaction이 실제로 켜졌는지 (안 켜졌으면 활성화가 막힌 것)
+		{
+			const FGameplayTagContainer HitReactionTags(MyTags::Souls::Ability_HitReaction);
+			TArray<FGameplayAbilitySpec*> Specs;
+			OwnerASC->GetActivatableGameplayAbilitySpecsByAllMatchingTags(HitReactionTags, Specs, /*bOnlyAbilitiesThatSatisfyTagRequirements*/false);
+			bool bAnyActive = false;
+			for (const FGameplayAbilitySpec* Spec : Specs)
+			{
+				bAnyActive |= (Spec && Spec->IsActive());
+			}
+			UE_LOG(LogLee, Warning, TEXT("[HitDiag] %s → %s 이벤트 발송, HitReaction 보유=%d 활성=%d"),
+				*GetNameSafe(Owner), *HitReactEventTag.ToString(), Specs.Num(), bAnyActive ? 1 : 0);
+		}
 	}
 }
 

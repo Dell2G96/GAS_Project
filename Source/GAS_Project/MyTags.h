@@ -167,6 +167,8 @@ namespace MyTags
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_SuperArmor_NoDamage);
 		// 26.11.13 추가 - 몽타주 이동 잠금 구간 (LeeAnimNotifyState_MoveLock이 붙임, 이동·몸 회전 0)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_MoveLock);
+		// 26.11.29 추가 - 공격 몽타주 이동 취소 구간 (LeeAnimNotifyState_MoveCancelWindow가 붙임, 방향키 입력 시 공격 종료)
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_MoveCancelable);
 		// 26.11.11 추가 - 보스 2페이즈 전환(포효) 예약 중 — 새 공격 시작을 막고, 하던 행동이 끝나면 포효한다
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_Boss_PhaseChangeQueued);
 		// 26.10.30 추가 - 에스트 마시는 중 (ActivationOwnedTags, 이동 감속 판정)
@@ -175,6 +177,8 @@ namespace MyTags
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_Downed);
 		// 26.11.25 추가 - 패리당한 뒤 잠깐 공격하지 않는 상태 (일반 Enemy)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_ParryRecovery);
+		// 26.11.29 추가 - 피격 리액션(경직·패리당함·가드브레이크·그로기) 몽타주 재생 중. 공격 어빌리티 시작을 막는다
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_HitReact);
 		// 26.11.26 추가 - 띄우기(Air Combo)로 공중에 뜬 상태 (뜬 순간 ~ 기상 끝). ABP 태그 맵·AI 정지·공중 피격 분기에 사용
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_Airborne);
 		// 26.11.29 추가 - 띄워졌다가 착지해 누워 있는 구간 ~ 기상 끝 (피격 리액션 없이 데미지만, 다시 띄우지 않음)

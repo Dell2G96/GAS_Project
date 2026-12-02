@@ -96,6 +96,13 @@ class GAS_PROJECT_API ULeeGameplayAbility_PlayerAttackMelee : public ULeeGamepla
 public:
 	ULeeGameplayAbility_PlayerAttackMelee(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
+	/**
+	 * 26.11.29 추가 - [로컬] 이동 취소 구간(Souls.Status.MoveCancelable)에서 방향키가 들어왔을 때 LeeHeroComponent가 부른다.
+	 * bAllowMoveCancel이 켜져 있고 다음 타 예약·콤보 전환·차지 중이 아니면 몽타주를 MoveCancelBlendOutTime으로 멈춰 공격을 끝낸다.
+	 * 끝냈으면 true.
+	 */
+	bool TryMoveCancel();
+
 protected:
 	/** 26.11.26 추가 - 달리기가 취소되기 전에(ActivateAbility보다 먼저 불림) 지금 달리는 중인지 기록한다 */
 	virtual void PreActivate(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
@@ -177,6 +184,17 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Attack|Dash")
 	FLeeMeleeAttackData DashAttackData;
 
+	/**
+	 * 26.11.29 추가 - 켜면 몽타주의 Lee Move Cancel Window 구간에서 방향키로 공격을 끊고 바로 이동할 수 있다.
+	 * 기본 꺼짐 (약공격 BP에서만 켠다). 노티파이가 없는 몽타주는 켜져 있어도 동작이 바뀌지 않는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Attack|MoveCancel")
+	bool bAllowMoveCancel = false;
+
+	/** 26.11.29 추가 - 방향키로 끊을 때 몽타주 블렌드 아웃 시간(초) */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Attack|MoveCancel", meta = (ClampMin = "0.0", EditCondition = "bAllowMoveCancel"))
+	float MoveCancelBlendOutTime = 0.2f;
+
 private:
 	/** 26.11.26 추가 - 지금 재생 중인 타가 대시 공격인지 (대시로 시작했고 아직 2타로 넘어가지 않음) */
 	bool IsPlayingDashAttack() const { return bStartedAsDashAttack && CurrentComboIndex == 0; }
@@ -192,6 +210,9 @@ private:
 
 	/** 콤보 상태 초기화 (재생 시작/완료/중단 시 호출) */
 	void ResetComboState();
+
+	/** 26.11.29 추가 - 각 타 시작 시 이전 몽타주(블렌드 아웃 중)가 남긴 이동 취소 태그를 지운다 */
+	void ClearLeftoverMoveCancelTag();
 
 	/** 큐에 예약된 입력이 있으면 다음 타로 전환 — 전환 노티파이 수신 시에만 호출 */
 	void AdvanceComboIfQueued();

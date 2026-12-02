@@ -81,6 +81,7 @@ const FLeeMeleeAttackData* ULeeGameplayAbility_PlayerAttackMelee::SelectAttackDa
 void ULeeGameplayAbility_PlayerAttackMelee::PlayAttackMontage(UAnimMontage* Montage, FName StartSection)
 {
 	ResetComboState();
+	ClearLeftoverMoveCancelTag();
 	UE_LOG(LogLee, Log, TEXT("[Combo] %s 1타 시작 (대시=%d)"), GetComboNetRole(this), bStartedAsDashAttack);
 
 	// 시작 프레임 이벤트 유실을 막기 위해 몽타주 ReadyForActivation보다 먼저 등록
@@ -296,6 +297,7 @@ void ULeeGameplayAbility_PlayerAttackMelee::PlayComboAttack(int32 Index)
 
 	// 26.11.16 추가 - 이전 타의 차지 상태가 남지 않도록 정리
 	ResetChargeState();
+	ClearLeftoverMoveCancelTag();
 
 	// 현재 타 데이터 교체 — 데미지/트레이스/스태미나 비용이 이 타 기준으로 갱신된다 (이전 타의 차지 배율도 여기서 원래 값으로 돌아간다)
 	CurrentAttackData = AttackDataList[Index];
@@ -425,6 +427,43 @@ FName ULeeGameplayAbility_PlayerAttackMelee::ResolveComboEntrySection(const UAni
 	}
 
 	return ComboEntrySectionName;
+}
+
+// 26.11.29 추가 - [로컬] 이동 취소: 몽타주를 짧게 블렌드 아웃해 멈춘다.
+// 멈추면 기존 경로(OnMontageInterrupted → EndAbility, 서버에 종료 복제)로 어빌리티가 끝나고 루트모션도 멈춰 바로 이동한다.
+bool ULeeGameplayAbility_PlayerAttackMelee::TryMoveCancel()
+{
+	const FGameplayAbilityActorInfo* ActorInfo = GetCurrentActorInfo();
+	if (!bAllowMoveCancel || !IsActive() || !ActorInfo || !ActorInfo->IsLocallyControlled())
+	{
+		return false;
+	}
+
+	// 콤보가 우선 — 다음 타가 예약됐거나 전환 중이면 끊지 않는다. 차지 중(몽타주 정지)에도 끊지 않는다
+	if (bComboInputQueued || bTransitioningCombo || bCharging)
+	{
+		return false;
+	}
+
+	UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+	if (!ASC || ASC->GetAnimatingAbility() != this)
+	{
+		return false;
+	}
+
+	UE_LOG(LogLee, Log, TEXT("[Combo] %s 방향키 이동 취소 Index=%d BlendOut=%.2f"), GetComboNetRole(this), CurrentComboIndex, MoveCancelBlendOutTime);
+	ASC->CurrentMontageStop(MoveCancelBlendOutTime);
+	return true;
+}
+
+// 26.11.29 추가 - 이전 몽타주가 블렌드 아웃하는 동안 남아 있는 이동 취소 태그를 지운다.
+// 안 지우면 방향키를 누른 채 바로 다시 공격했을 때 새 타가 첫 프레임에 이동 취소된다 (NotifyEnd는 GetTagCount 검사로 안전)
+void ULeeGameplayAbility_PlayerAttackMelee::ClearLeftoverMoveCancelTag()
+{
+	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo())
+	{
+		ASC->SetLooseGameplayTagCount(MyTags::Souls::Status_MoveCancelable, 0);
+	}
 }
 
 // 마지막 타 완주 / 블렌드아웃 → 콤보 종료

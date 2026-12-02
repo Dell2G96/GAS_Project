@@ -70,6 +70,9 @@ public:
 	void Input_QuickSlot3(const FInputActionValue& InputActionValue);
 	void SelectQuickSlot(int32 SlotIndex);
 
+	/** 26.11.29 추가 - 이동 취소 구간(Souls.Status.MoveCancelable)이면 실행 중인 플레이어 공격에 이동 취소를 요청한다 */
+	void TryMoveCancelAttack();
+
 protected:
 	UPROPERTY(EditAnywhere)
 	TArray<struct FInputMappingContextAndPriority> DefaultInputMappings;

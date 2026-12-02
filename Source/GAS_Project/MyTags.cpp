@@ -165,10 +165,14 @@ namespace MyTags
 		UE_DEFINE_GAMEPLAY_TAG(Status_SuperArmor_NoDamage, "Souls.Status.SuperArmor.NoDamage")
 		// 26.11.13 추가 - 몽타주 이동 잠금 구간
 		UE_DEFINE_GAMEPLAY_TAG(Status_MoveLock, "Souls.Status.MoveLock")
+		// 26.11.29 추가 - 공격 몽타주 이동 취소 구간
+		UE_DEFINE_GAMEPLAY_TAG(Status_MoveCancelable, "Souls.Status.MoveCancelable")
 		// 26.11.11 추가 - 보스 2페이즈 전환 예약
 		UE_DEFINE_GAMEPLAY_TAG(Status_Boss_PhaseChangeQueued, "Souls.Status.Boss.PhaseChangeQueued")
 		UE_DEFINE_GAMEPLAY_TAG(Status_Downed, "Souls.Status.Downed")
 		UE_DEFINE_GAMEPLAY_TAG(Status_ParryRecovery, "Souls.Status.ParryRecovery")
+		// 26.11.29 추가 - 피격 리액션 몽타주 재생 중 (공격 시작 차단)
+		UE_DEFINE_GAMEPLAY_TAG(Status_HitReact, "Souls.Status.HitReact")
 		// 26.11.26 추가 - 띄우기(Air Combo)로 공중에 뜬 상태
 		UE_DEFINE_GAMEPLAY_TAG(Status_Airborne, "Souls.Status.Airborne")
 		UE_DEFINE_GAMEPLAY_TAG(Status_Airborne_Down, "Souls.Status.Airborne.Down")
