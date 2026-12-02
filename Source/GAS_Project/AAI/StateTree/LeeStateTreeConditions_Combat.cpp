@@ -42,13 +42,11 @@ bool FLeeStateTreeCondition_CanClaimAnyMeleeAttack::TestCondition(FStateTreeExec
 
 	if (!Data.ProfileComponent)
 	{
-		
 		return false;
 	}
 
 	if (!Data.TokenComponent)
 	{
-	 
 		return true;
 	}
 
@@ -56,11 +54,7 @@ bool FLeeStateTreeCondition_CanClaimAnyMeleeAttack::TestCondition(FStateTreeExec
 	Candidates.Add(Data.ProfileComponent->LightAttack);
 	Candidates.Add(Data.ProfileComponent->HeavyAttack);
 
-	const bool bResult = Data.TokenComponent->CanClaimAny(Data.RequesterPawn, Candidates);
-
-	 
-
-	return bResult;
+	return Data.TokenComponent->CanClaimAny(Data.RequesterPawn, Candidates);
 }
 
 // 타겟 ASC가 TargetTag를 보유하고 있는지 확인

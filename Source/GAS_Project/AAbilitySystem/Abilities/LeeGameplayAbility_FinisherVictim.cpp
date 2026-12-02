@@ -112,6 +112,10 @@ void ULeeGameplayAbility_FinisherVictim::ActivateAbility(
 	}
 	Avatar->SetActorRotation(FRotator(0.0f, VictimYaw, 0.0f));
 
+	// [임시 진단 26.12.02] 암살 후 생존 버그 추적 — 원인 확인 후 [FinisherDiag] 로그 전부 삭제
+	UE_LOG(LogTemp, Warning, TEXT("[FinisherDiag] 피해자 시작 %s 몽타주=%s 길이=%.2f"),
+		*GetNameSafe(Avatar), *GetNameSafe(VictimMontage), VictimMontage->GetPlayLength());
+
 	// 2. 당하는 몽타주 재생 — 모든 종료 경로가 EndAbility로 수렴 (태그 자동 정리)
 	UAbilityTask_PlayMontageAndWait* MontageTask =
 		UAbilityTask_PlayMontageAndWait::CreatePlayMontageAndWaitProxy(
@@ -138,6 +142,10 @@ void ULeeGameplayAbility_FinisherVictim::EndAbility(
 	bool bReplicateEndAbility,
 	bool bWasCancelled)
 {
+	// [임시 진단 26.12.02] 피해자 종료 경로
+	UE_LOG(LogTemp, Warning, TEXT("[FinisherDiag] 피해자 종료 %s 취소=%d"),
+		*GetNameSafe(ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr), bWasCancelled ? 1 : 0);
+
 	if (bHeldDownGroggyTag)
 	{
 		SetDownGroggyTag(false);

@@ -175,6 +175,8 @@ namespace MyTags
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_Estus_Drinking);
 		// 26.11.02 추가 - 보스전 넉다운 상태 (이동만 가능, 동료가 부활 가능)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_Downed);
+		// 26.12.03 추가 - 원거리 AI가 엄폐 행동(숨기·엿보기) 중 (공용 트리 Cover 상태가 붙임, 평가기가 엄폐 쿨다운 계산에 사용)
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_AI_InCover);
 		// 26.11.25 추가 - 패리당한 뒤 잠깐 공격하지 않는 상태 (일반 Enemy)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Status_ParryRecovery);
 		// 26.11.29 추가 - 피격 리액션(경직·패리당함·가드브레이크·그로기) 몽타주 재생 중. 공격 어빌리티 시작을 막는다

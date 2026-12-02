@@ -6,6 +6,10 @@
 #include "GAS_Project/LeeLogChannels.h"
 #include "GAS_Project/GameModes/LeeGameModeBase.h"
 #include "Perception/AIPerceptionComponent.h"
+#include "Perception/AISense_Sight.h"
+#include "Perception/AISenseConfig_Sight.h"
+#include "GAS_Project/AAI/LeeEnemyCombatData.h"
+#include "GAS_Project/ACharacter/LeeEnemySensingComponent.h"
 #include "GameFramework/PlayerState.h"
 
 
@@ -137,6 +141,48 @@ void ALeePlayerBotController::UpdateTeamAttitude(UAIPerceptionComponent* AIPerce
 void ALeePlayerBotController::OnUnPossess()
 {
 	Super::OnUnPossess();
+}
+
+// 26.12.03 추가 - 빙의 직후 몹별 시야 거리를 적용한다 (BP OnPossess는 Super 안에서 먼저 불린다)
+void ALeePlayerBotController::OnPossess(APawn* InPawn)
+{
+	Super::OnPossess(InPawn);
+	ApplyCombatDataSight();
+}
+
+// 26.12.03 추가 - CombatData의 시야 값을 적용한다.
+// 실제 타깃 선정은 폰의 ULeeEnemySensingComponent가 하므로 그쪽에 먼저 넣고, AIPerception도 같은 값으로 맞춘다
+void ALeePlayerBotController::ApplyCombatDataSight()
+{
+	if (!CombatData)
+	{
+		return;
+	}
+
+	if (ULeeEnemySensingComponent* Sensing = ULeeEnemySensingComponent::FindEnemySensingComponent(GetPawn()))
+	{
+		Sensing->ApplySightOverrides(CombatData->SightRadius, CombatData->LoseSightRadius, CombatData->LoseSightDelay);
+	}
+
+	if (CombatData->SightRadius <= 0.f)
+	{
+		return;
+	}
+
+	UAIPerceptionComponent* Perception = FindComponentByClass<UAIPerceptionComponent>();
+	UAISenseConfig_Sight* SightConfig = Perception
+		? Cast<UAISenseConfig_Sight>(Perception->GetSenseConfig(UAISense::GetSenseID<UAISense_Sight>()))
+		: nullptr;
+	if (!SightConfig)
+	{
+		return;
+	}
+
+	SightConfig->SightRadius = CombatData->SightRadius;
+	SightConfig->LoseSightRadius = FMath::Max(CombatData->LoseSightRadius, CombatData->SightRadius);
+	Perception->ConfigureSense(*SightConfig);
+
+	UE_LOG(LogLee, Log, TEXT("[Perception] %s 시야 %.0f / 놓침 %.0f 적용"), *GetNameSafe(this), SightConfig->SightRadius, SightConfig->LoseSightRadius);
 }
 
 void ALeePlayerBotController::OnPlayerStateChangedTeam(UObject* TeamAgent, int32 OldTeam, int32 NewTeam)

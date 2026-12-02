@@ -170,6 +170,7 @@ namespace MyTags
 		// 26.11.11 추가 - 보스 2페이즈 전환 예약
 		UE_DEFINE_GAMEPLAY_TAG(Status_Boss_PhaseChangeQueued, "Souls.Status.Boss.PhaseChangeQueued")
 		UE_DEFINE_GAMEPLAY_TAG(Status_Downed, "Souls.Status.Downed")
+		UE_DEFINE_GAMEPLAY_TAG(Status_AI_InCover, "Souls.Status.AI.InCover")	// 26.12.03 추가
 		UE_DEFINE_GAMEPLAY_TAG(Status_ParryRecovery, "Souls.Status.ParryRecovery")
 		// 26.11.29 추가 - 피격 리액션 몽타주 재생 중 (공격 시작 차단)
 		UE_DEFINE_GAMEPLAY_TAG(Status_HitReact, "Souls.Status.HitReact")

@@ -205,6 +205,14 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 		SendGameplayEventTo(Owner, MyTags::Souls::Event_Defense_PerfectGuard, Attacker, ParryAngle);
 		SendEventToOwningClient(MyTags::Souls::Event_Defense_PerfectGuard, Attacker, ParryAngle);
 
+		// 26.12.02 추가 - 투사체(화살·마법탄)를 퍼펙트 가드하면 멀리서 쏜 공격자는 패링당하지 않는다
+		// (스태미나 감소·공격 취소·패링당함 몽타주 없음). 대신 투사체가 공격자에게 반사된다 (ALeeProjectile)
+		if (ResultTags.HasTagExact(MyTags::Souls::DamageType_Attack_Projectile))
+		{
+			UE_LOG(LogLee, Log, TEXT("[PerfectGuard] %s 투사체 퍼펙트 가드 — 공격자 %s 패링당함 없음"), *GetNameSafe(Owner), *GetNameSafe(Attacker));
+			return;
+		}
+
 		UAbilitySystemComponent* AttackerASC =
 			Attacker ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Attacker) : nullptr;
 		if (AttackerASC)
@@ -774,6 +782,18 @@ void ULeeDefenseComponent::SendEventToOwningClient(const FGameplayTag& EventTag,
 void ULeeDefenseComponent::Client_SendDefenseEvent_Implementation(FGameplayTag EventTag, AActor* InstigatorActor, float Magnitude)
 {
 	SendGameplayEventTo(GetOwner(), EventTag, InstigatorActor, Magnitude);
+}
+
+// 26.12.03 추가 - 투사체 퍼펙트 가드 패링 쪽: 연속(ProjectileParryChainWindow 안)이면 직전과 반대쪽, 아니면 들어온 쪽
+float ULeeDefenseComponent::PickProjectileParrySide(float IncomingSide)
+{
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	const bool bChained = LastProjectileParrySide != 0.0f && (Now - LastProjectileParryTime) <= ProjectileParryChainWindow;
+	const float Side = bChained ? -LastProjectileParrySide : (IncomingSide >= 0.0f ? 1.0f : -1.0f);
+
+	LastProjectileParryTime = Now;
+	LastProjectileParrySide = Side;
+	return Side;
 }
 
 // 26.11.29 추가 - 칼끝 이동 → 방어자 기준 "칼이 들어온 쪽" 각도 (0 = 오른쪽, 90 = 위, 180 = 왼쪽, -90 = 아래)

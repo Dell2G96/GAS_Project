@@ -88,6 +88,15 @@ void ALeeAoeTelegraphActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		ExplosionComponent->Deactivate();
 		ExplosionComponent = nullptr;
 	}
+	// 26.12.02 추가 - 둘레 이펙트도 함께 멈춘다
+	for (UNiagaraComponent* RingComponent : RingExplosionComponents)
+	{
+		if (RingComponent)
+		{
+			RingComponent->Deactivate();
+		}
+	}
+	RingExplosionComponents.Reset();
 
 	Super::EndPlay(EndPlayReason);
 }
@@ -308,6 +317,16 @@ void ALeeAoeTelegraphActor::Multicast_PlayExplosion_Implementation()
 		const float Scale = Radius / ExplosionEffectBaseRadius;
 		ExplosionComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ExplosionEffect,
 			GetActorLocation() + ExplosionEffectOffset, FRotator::ZeroRotator, FVector(Scale));
+
+		// 26.12.02 추가 - 이펙트가 반경보다 작으면 원 둘레에 같은 이펙트를 고르게 더 띄워 범위를 채운다 (시작 각도는 무작위)
+		const float StartAngle = FMath::FRandRange(0.0f, 360.0f);
+		for (int32 Index = 0; Index < ExplosionEffectRingCount; ++Index)
+		{
+			const float AngleDeg = StartAngle + 360.0f * Index / ExplosionEffectRingCount;
+			const FVector Offset = FRotator(0.0f, AngleDeg, 0.0f).Vector() * (Radius * ExplosionEffectRingRadiusRatio);
+			RingExplosionComponents.Add(UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ExplosionEffect,
+				GetActorLocation() + ExplosionEffectOffset + Offset, FRotator::ZeroRotator, FVector(Scale)));
+		}
 	}
 
 	BP_OnExploded();

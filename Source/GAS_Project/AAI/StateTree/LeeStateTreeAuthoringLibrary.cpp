@@ -5,6 +5,7 @@
 
 #if WITH_EDITOR
 
+#include "AIController.h"
 #include "StateTree.h"
 #include "StateTreeEditorData.h"
 #include "StateTreeState.h"
@@ -24,6 +25,8 @@
 #include "GAS_Project/AAI/StateTree/LeeStateTreeTask_FaceTarget.h"
 #include "GAS_Project/AAI/StateTree/LeeStateTreeTask_MaintainGuard.h"
 #include "GAS_Project/AAI/StateTree/LeeStateTreeNodes_Guard.h"
+#include "GAS_Project/AAI/StateTree/LeeStateTreeNodes_Dodge.h"
+#include "GAS_Project/AAI/StateTree/LeeStateTreeNodes_Combat.h"
 #include "GAS_Project/AAI/StateTree/LeeStateTreeTask_MoveToEQSLocation.h"
 #include "GAS_Project/AAI/StateTree/LeeStateTreeTask_SetMovementGait.h"
 #include "GAS_Project/AAI/StateTree/LeeStateTreeTask_StrafeAroundTarget.h"
@@ -36,6 +39,10 @@
 #include "EnvironmentQuery/Generators/EnvQueryGenerator_OnCircle.h"
 #include "EnvironmentQuery/Tests/EnvQueryTest_Distance.h"
 #include "EnvironmentQuery/Tests/EnvQueryTest_Trace.h"
+#include "EnvironmentQuery/Tests/EnvQueryTest_Pathfinding.h"
+#include "EnvironmentQuery/Generators/EnvQueryGenerator_Donut.h"
+#include "GAS_Project/AAI/StateTree/LeeEnvQueryContext_OtherEnemies.h"
+#include "GAS_Project/AAI/StateTree/LeeStateTreeNodes_Cover.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Misc/PackageName.h"
@@ -1945,7 +1952,1036 @@ int32 ULeeStateTreeAuthoringLibrary::UseOpenSpotApproach(UStateTree* StateTree, 
 }
 #pragma endregion
 
+#pragma region 26.12.01 추가 - HitReact 상태 (가드·패링 / 회피·퍼펙트 회피)
+namespace LeeAuthoring
+{
+	/** State와 그 아래 모든 자손 State에 Func를 실행한다 */
+	void ForEachStateRecursive(UStateTreeState& State, TFunctionRef<void(UStateTreeState&)> Func)
+	{
+		Func(State);
+		for (UStateTreeState* Child : State.Children)
+		{
+			if (Child)
+			{
+				ForEachStateRecursive(*Child, Func);
+			}
+		}
+	}
+
+	/** "회피 감지 → Target" OnTick 전이(High)를 State에 추가한다 */
+	void AddDodgeTransition(UStateTreeEditorData& EditorData, UStateTreeState& State, UStateTreeState& Target, const FStateTreeEditorNode& EvalNode)
+	{
+		FStateTreeTransition& ToDodge = State.AddTransition(EStateTreeTransitionTrigger::OnTick, EStateTreeTransitionType::GotoState, &Target);
+		ToDodge.Priority = EStateTreeTransitionPriority::High;
+		TStateTreeEditorNode<FLeeStateTreeCondition_CanReactWithDodge>& Cond = ToDodge.AddCondition<FLeeStateTreeCondition_CanReactWithDodge>();
+		EditorData.AddPropertyBinding(EvalNode, TEXT("bShouldDodgeNow"), Cond, TEXT("bShouldDodgeNow"));
+	}
+}
+
+// 반응 가드 상태를 Root/HitReact 아래로 옮기고 Dodge 형제·전이·Counter를 더한 뒤 컴파일·저장한다
+bool ULeeStateTreeAuthoringLibrary::AddHitReactState(UStateTree* StateTree, FName GuardStateName, FName CounterAttackTagName)
+{
+	UStateTreeEditorData* EditorData = StateTree ? Cast<UStateTreeEditorData>(StateTree->EditorData) : nullptr;
+	if (!EditorData || EditorData->SubTrees.IsEmpty() || !EditorData->SubTrees[0])
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] AddHitReactState: StateTree가 비어 있습니다."));
+		return false;
+	}
+
+	const FStateTreeEditorNode* EvalNode = EditorData->Evaluators.FindByPredicate([](const FStateTreeEditorNode& Node)
+	{
+		return Node.Node.GetScriptStruct() == FLeeStateTreeEvaluator_CombatContext::StaticStruct();
+	});
+	if (!EvalNode)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] AddHitReactState: Lee Combat Context 평가기가 없습니다: %s"), *StateTree->GetName());
+		return false;
+	}
+
+	// Root 아래에서 가드 상태·Close·Counter를 찾는다
+	UStateTreeState& Root = *EditorData->SubTrees[0];
+	UStateTreeState* GuardState = nullptr;
+	UStateTreeState* CloseState = nullptr;
+	UStateTreeState* CounterState = nullptr;
+	int32 GuardIndex = INDEX_NONE;
+	for (int32 Index = 0; Index < Root.Children.Num(); ++Index)
+	{
+		UStateTreeState* Child = Root.Children[Index];
+		if (!Child)
+		{
+			continue;
+		}
+		if (Child->Name == TEXT("HitReact"))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[LeeAuthoring] AddHitReactState: 이미 HitReact 상태가 있어 건너뜁니다: %s"), *StateTree->GetName());
+			return false;
+		}
+		if (Child->Name == GuardStateName)
+		{
+			GuardState = Child;
+			GuardIndex = Index;
+		}
+		else if (Child->Name == TEXT("Close"))
+		{
+			CloseState = Child;
+		}
+		else if (Child->Name == TEXT("Counter"))
+		{
+			CounterState = Child;
+		}
+	}
+	if (!GuardState || !CloseState)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] AddHitReactState: Root 아래에 '%s' 또는 Close 상태가 없습니다: %s"),
+			*GuardStateName.ToString(), *StateTree->GetName());
+		return false;
+	}
+
+	StateTree->Modify();
+	EditorData->Modify();
+	Root.Modify();
+	GuardState->Modify();
+
+	// --- 1) HitReact 부모를 가드 상태가 있던 자리에 끼운다 (근접 거리에서만, 자식을 순서대로 고른다) ---
+	UStateTreeState& HitReact = Root.AddChildState(TEXT("HitReact"));
+	Root.Children.Remove(&HitReact);
+	Root.Children.Insert(&HitReact, GuardIndex);
+	HitReact.SelectionBehavior = EStateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
+	LeeAuthoring::AddBoolTierCondition(*EditorData, HitReact, *EvalNode, TEXT("bIsCloseTier"));
+
+	// --- 2) 가드 상태를 HitReact의 첫 자식으로 옮긴다 (진입 조건·태스크는 그대로) ---
+	Root.Children.Remove(GuardState);
+	HitReact.Children.Add(GuardState);
+	GuardState->Parent = &HitReact;
+
+	// --- 3) Dodge 자식: 회피 감지 시 회피 어빌리티(Ability_Dodge) 실행 ---
+	UStateTreeState& Dodge = HitReact.AddChildState(TEXT("Dodge"));
+	{
+		TStateTreeEditorNode<FLeeStateTreeCondition_CanReactWithDodge>& DodgeCond =
+			Dodge.AddEnterCondition<FLeeStateTreeCondition_CanReactWithDodge>();
+		EditorData->AddPropertyBinding(*EvalNode, TEXT("bShouldDodgeNow"), DodgeCond, TEXT("bShouldDodgeNow"));
+
+		TStateTreeEditorNode<FLeeStateTreeTask_ActivateAbility>& DodgeTask = Dodge.AddTask<FLeeStateTreeTask_ActivateAbility>();
+		DodgeTask.GetInstanceData().AbilityTag = MyTags::Souls::Ability_Dodge;
+		DodgeTask.GetInstanceData().TimeoutSeconds = 3.f;
+		// 회피는 공격 태그(Status_Attack_Attacking)가 없으므로 태그 폴링으로 끝내면 안 된다
+		DodgeTask.GetInstanceData().bUseTagPollingFallback = false;
+
+		Dodge.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Root);
+		Dodge.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Root);
+	}
+
+	// 가드 중 다음 타격에 회피가 뽑히면 회피로 바꾼다 (회피 어빌리티가 가드를 취소한다)
+	LeeAuthoring::AddDodgeTransition(*EditorData, *GuardState, Dodge, *EvalNode);
+
+	// --- 4) 퍼펙트 회피 반격용 Counter (없으면 만든다 — 퍼펙트 가드 반격과 같은 CounterWindow 태그 사용) ---
+	if (!CounterState)
+	{
+		const FGameplayTag CounterTag = FGameplayTag::RequestGameplayTag(CounterAttackTagName, /*ErrorIfNotFound*/false);
+		if (CounterTag.IsValid())
+		{
+			UStateTreeState& Counter = Root.AddChildState(TEXT("Counter"));
+			Root.Children.Remove(&Counter);
+			Root.Children.Insert(&Counter, 0);
+
+			TStateTreeEditorNode<FLeeStateTreeCondition_SelfHasGameplayTag>& WindowCond =
+				Counter.AddEnterCondition<FLeeStateTreeCondition_SelfHasGameplayTag>();
+			WindowCond.GetInstanceData().Tag = MyTags::Souls::Status_CounterWindow;
+
+			TStateTreeEditorNode<FLeeStateTreeTask_ActivateAbility>& CounterTask = Counter.AddTask<FLeeStateTreeTask_ActivateAbility>();
+			CounterTask.GetInstanceData().AbilityTag = CounterTag;
+
+			Counter.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Root);
+			Counter.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Root);
+			CounterState = &Counter;
+		}
+		else
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[LeeAuthoring] AddHitReactState: 반격 태그 '%s'가 없어 Counter를 만들지 않았습니다 (퍼펙트 회피 후 반격 없음)."),
+				*CounterAttackTagName.ToString());
+		}
+	}
+
+	// 퍼펙트 회피에 성공하면(CounterWindow) 회피 몽타주가 끝나길 기다리지 않고 바로 반격으로 넘어간다
+	{
+		FStateTreeTransition& ToCounter = Dodge.AddTransition(EStateTreeTransitionTrigger::OnTick, EStateTreeTransitionType::GotoState,
+			CounterState ? CounterState : &Root);
+		ToCounter.Priority = EStateTreeTransitionPriority::High;
+		TStateTreeEditorNode<FLeeStateTreeCondition_SelfHasGameplayTag>& WindowCond = ToCounter.AddCondition<FLeeStateTreeCondition_SelfHasGameplayTag>();
+		WindowCond.GetInstanceData().Tag = MyTags::Souls::Status_CounterWindow;
+	}
+
+	// --- 5) 다른 상태에서 가드 상태로 가던 전이 → HitReact (HitReact 안의 전이는 제외) ---
+	int32 RetargetedCount = 0;
+	const FGuid GuardID = GuardState->ID;
+	LeeAuthoring::ForEachStateRecursive(Root, [&](UStateTreeState& State)
+	{
+		if (State.Parent == &HitReact || &State == &HitReact)
+		{
+			return;
+		}
+		for (FStateTreeTransition& Transition : State.Transitions)
+		{
+			if (Transition.State.ID == GuardID)
+			{
+				State.Modify();
+				Transition.State = HitReact.GetLinkToState();
+				++RetargetedCount;
+			}
+		}
+	});
+
+	// --- 6) Close 아래 행동 상태마다 "회피 감지 → HitReact" 전이 (부모에 두면 손자 상태에도 적용된다) ---
+	int32 DodgeTransitionCount = 0;
+	for (UStateTreeState* Child : CloseState->Children)
+	{
+		if (Child)
+		{
+			Child->Modify();
+			LeeAuthoring::AddDodgeTransition(*EditorData, *Child, HitReact, *EvalNode);
+			++DodgeTransitionCount;
+		}
+	}
+
+	FStateTreeCompilerLog Log;
+	if (!UStateTreeEditingSubsystem::CompileStateTree(StateTree, Log))
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] AddHitReactState: 컴파일 실패: %s"), *StateTree->GetName());
+		return false;
+	}
+
+	UPackage* Package = StateTree->GetOutermost();
+	Package->MarkPackageDirty();
+	const FString FileName = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	if (!UPackage::SavePackage(Package, StateTree, *FileName, SaveArgs))
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] AddHitReactState: 저장 실패: %s"), *FileName);
+		return false;
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[LeeAuthoring] AddHitReactState 완료 (가드 '%s', 전이 변경 %d개, 회피 전이 %d개, Counter %s): %s"),
+		*GuardStateName.ToString(), RetargetedCount, DodgeTransitionCount, CounterState ? TEXT("있음") : TEXT("없음"), *Package->GetName());
+	return true;
+}
+
+// 26.12.02 추가 - 보스 트리의 가드 상태 뒤에 Reactive Dodge 상태를 넣고, 가드로 가던 상태들에 회피 전이를 더한 뒤 컴파일·저장한다
+bool ULeeStateTreeAuthoringLibrary::AddBossDodgeState(UStateTree* StateTree, FName GuardStateName)
+{
+	static const FName DodgeStateName(TEXT("Reactive Dodge"));
+
+	UStateTreeEditorData* EditorData = StateTree ? Cast<UStateTreeEditorData>(StateTree->EditorData) : nullptr;
+	if (!EditorData || EditorData->SubTrees.IsEmpty() || !EditorData->SubTrees[0])
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] AddBossDodgeState: StateTree가 비어 있습니다."));
+		return false;
+	}
+
+	const FStateTreeEditorNode* EvalNode = EditorData->Evaluators.FindByPredicate([](const FStateTreeEditorNode& Node)
+	{
+		return Node.Node.GetScriptStruct() == FLeeStateTreeEvaluator_CombatContext::StaticStruct();
+	});
+	if (!EvalNode)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] AddBossDodgeState: Lee Combat Context 평가기가 없습니다: %s"), *StateTree->GetName());
+		return false;
+	}
+
+	// Root 아래에서 가드·Counter 상태를 찾는다
+	UStateTreeState& Root = *EditorData->SubTrees[0];
+	UStateTreeState* GuardState = nullptr;
+	UStateTreeState* CounterState = nullptr;
+	int32 GuardIndex = INDEX_NONE;
+	for (int32 Index = 0; Index < Root.Children.Num(); ++Index)
+	{
+		UStateTreeState* Child = Root.Children[Index];
+		if (!Child)
+		{
+			continue;
+		}
+		if (Child->Name == DodgeStateName)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[LeeAuthoring] AddBossDodgeState: 이미 Reactive Dodge가 있어 건너뜁니다: %s"), *StateTree->GetName());
+			return false;
+		}
+		if (Child->Name == GuardStateName)
+		{
+			GuardState = Child;
+			GuardIndex = Index;
+		}
+		else if (Child->Name == TEXT("Counter"))
+		{
+			CounterState = Child;
+		}
+	}
+	if (!GuardState)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] AddBossDodgeState: Root 아래에 '%s' 상태가 없습니다: %s"),
+			*GuardStateName.ToString(), *StateTree->GetName());
+		return false;
+	}
+
+	StateTree->Modify();
+	EditorData->Modify();
+	Root.Modify();
+
+	// --- 1) 가드 상태 바로 뒤에 Reactive Dodge (근접 거리 + 회피 감지 → 회피 어빌리티) ---
+	UStateTreeState& Dodge = Root.AddChildState(DodgeStateName);
+	Root.Children.Remove(&Dodge);
+	Root.Children.Insert(&Dodge, GuardIndex + 1);
+	LeeAuthoring::AddBoolTierCondition(*EditorData, Dodge, *EvalNode, TEXT("bIsCloseTier"));
+	{
+		TStateTreeEditorNode<FLeeStateTreeCondition_CanReactWithDodge>& DodgeCond = Dodge.AddEnterCondition<FLeeStateTreeCondition_CanReactWithDodge>();
+		EditorData->AddPropertyBinding(*EvalNode, TEXT("bShouldDodgeNow"), DodgeCond, TEXT("bShouldDodgeNow"));
+
+		TStateTreeEditorNode<FLeeStateTreeTask_ActivateAbility>& DodgeTask = Dodge.AddTask<FLeeStateTreeTask_ActivateAbility>();
+		DodgeTask.GetInstanceData().AbilityTag = MyTags::Souls::Ability_Dodge;
+		DodgeTask.GetInstanceData().TimeoutSeconds = 3.f;
+		// 회피는 공격 태그가 없으므로 태그 폴링으로 끝내면 안 된다
+		DodgeTask.GetInstanceData().bUseTagPollingFallback = false;
+
+		Dodge.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Root);
+		Dodge.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Root);
+	}
+
+	// --- 2) 퍼펙트 회피(CounterWindow)면 회피 몽타주가 끝나길 기다리지 않고 바로 반격 ---
+	if (CounterState)
+	{
+		FStateTreeTransition& ToCounter = Dodge.AddTransition(EStateTreeTransitionTrigger::OnTick, EStateTreeTransitionType::GotoState, CounterState);
+		ToCounter.Priority = EStateTreeTransitionPriority::High;
+		TStateTreeEditorNode<FLeeStateTreeCondition_SelfHasGameplayTag>& WindowCond = ToCounter.AddCondition<FLeeStateTreeCondition_SelfHasGameplayTag>();
+		WindowCond.GetInstanceData().Tag = MyTags::Souls::Status_CounterWindow;
+	}
+
+	// --- 3) 가드 상태로 가는 전이가 있는 상태(추격·스트레이프 등)와 가드 상태 자신에 "회피 감지 → Reactive Dodge" 전이 ---
+	int32 DodgeTransitionCount = 0;
+	const FGuid GuardID = GuardState->ID;
+	for (UStateTreeState* Child : Root.Children)
+	{
+		if (!Child || Child == &Dodge)
+		{
+			continue;
+		}
+		const bool bGoesToGuard = Child == GuardState || Child->Transitions.ContainsByPredicate([&GuardID](const FStateTreeTransition& Transition)
+		{
+			return Transition.State.ID == GuardID;
+		});
+		if (bGoesToGuard)
+		{
+			Child->Modify();
+			LeeAuthoring::AddDodgeTransition(*EditorData, *Child, Dodge, *EvalNode);
+			++DodgeTransitionCount;
+		}
+	}
+
+	FStateTreeCompilerLog Log;
+	if (!UStateTreeEditingSubsystem::CompileStateTree(StateTree, Log))
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] AddBossDodgeState: 컴파일 실패: %s"), *StateTree->GetName());
+		return false;
+	}
+
+	UPackage* Package = StateTree->GetOutermost();
+	Package->MarkPackageDirty();
+	const FString FileName = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	if (!UPackage::SavePackage(Package, StateTree, *FileName, SaveArgs))
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] AddBossDodgeState: 저장 실패: %s"), *FileName);
+		return false;
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[LeeAuthoring] AddBossDodgeState 완료 (가드 '%s', 회피 전이 %d개, Counter %s): %s"),
+		*GuardStateName.ToString(), DodgeTransitionCount, CounterState ? TEXT("있음") : TEXT("없음"), *Package->GetName());
+	return true;
+}
+#pragma endregion
+
+#pragma region 26.12.03 추가 - 원거리 AI 위치 EQS
+// 원거리 AI 위치 EQS(엄폐 / 엿보기 / 가까운 재배치)를 만들어 저장한다. 같은 이름이 있으면 그 에셋을 돌려준다
+UEnvQuery* ULeeStateTreeAuthoringLibrary::BuildRangedPositionQuery(const FString& PackagePath, const FString& AssetName, ELeeRangedQueryKind Kind,
+	TSubclassOf<UEnvQueryContext> TargetContext, float InnerRadius, float OuterRadius, float MinTargetDistance)
+{
+	if (!TargetContext)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] BuildRangedPositionQuery: TargetContext가 비어 있습니다."));
+		return nullptr;
+	}
+
+	const FString PackageName = PackagePath / AssetName;
+	if (UEnvQuery* Existing = LoadObject<UEnvQuery>(nullptr, *(PackageName + TEXT(".") + AssetName), nullptr, LOAD_NoWarn))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[LeeAuthoring] BuildRangedPositionQuery: 이미 있어 그대로 씁니다: %s"), *PackageName);
+		return Existing;
+	}
+
+	UPackage* Package = CreatePackage(*PackageName);
+	UEnvQuery* Query = NewObject<UEnvQuery>(Package, *AssetName, RF_Public | RF_Standalone | RF_Transactional);
+	UEnvQueryOption* Option = NewObject<UEnvQueryOption>(Query, NAME_None, RF_Transactional);
+	Query->GetOptionsMutable().Add(Option);
+
+	// 생성기: 내(Querier) 주변 도넛 — 링 4개 × 링당 16점
+	UEnvQueryGenerator_Donut* Donut = NewObject<UEnvQueryGenerator_Donut>(Option, NAME_None, RF_Transactional);
+	Donut->InnerRadius.DefaultValue = InnerRadius;
+	Donut->OuterRadius.DefaultValue = FMath::Max(OuterRadius, InnerRadius + 50.0f);
+	Donut->NumberOfRings.DefaultValue = 4;
+	Donut->PointsPerRing.DefaultValue = 16;
+	Donut->Center = UEnvQueryContext_Querier::StaticClass();
+	Option->Generator = Donut;
+
+	// 1) 지금 위치에서 걸어갈 수 있는 지점만
+	UEnvQueryTest_Pathfinding* PathTest = NewObject<UEnvQueryTest_Pathfinding>(Option, NAME_None, RF_Transactional);
+	PathTest->TestMode = EEnvTestPathfinding::PathExist;
+	PathTest->Context = UEnvQueryContext_Querier::StaticClass();
+	PathTest->TestPurpose = EEnvTestPurpose::Filter;
+	PathTest->BoolValue.DefaultValue = true;
+	PathTest->TestComment = TEXT("걸어갈 수 있는 지점만");
+	Option->Tests.Add(PathTest);
+
+	// 2) 타깃과 너무 가까운 지점 제외
+	UEnvQueryTest_Distance* TargetDistance = NewObject<UEnvQueryTest_Distance>(Option, NAME_None, RF_Transactional);
+	TargetDistance->TestMode = EEnvTestDistance::Distance2D;
+	TargetDistance->DistanceTo = TargetContext;
+	TargetDistance->TestPurpose = EEnvTestPurpose::Filter;
+	TargetDistance->FilterType = EEnvTestFilterType::Minimum;
+	TargetDistance->FloatValueMin.DefaultValue = MinTargetDistance;
+	TargetDistance->TestComment = TEXT("타깃과 최소 거리");
+	Option->Tests.Add(TargetDistance);
+
+	// 3) 다른 적이 서 있거나 가는 자리와 겹치지 않게
+	UEnvQueryTest_Distance* OtherEnemies = NewObject<UEnvQueryTest_Distance>(Option, NAME_None, RF_Transactional);
+	OtherEnemies->TestMode = EEnvTestDistance::Distance2D;
+	OtherEnemies->DistanceTo = ULeeEnvQueryContext_OtherEnemies::StaticClass();
+	OtherEnemies->TestPurpose = EEnvTestPurpose::Filter;
+	OtherEnemies->FilterType = EEnvTestFilterType::Minimum;
+	OtherEnemies->FloatValueMin.DefaultValue = 150.0f;
+	OtherEnemies->TestComment = TEXT("다른 적과 150cm 이상");
+	Option->Tests.Add(OtherEnemies);
+
+	// 4) 타깃 시야 — 엄폐는 "막힌" 지점(BoolValue=true: 트레이스가 맞아야 통과), 나머지는 "트인" 지점.
+	//    지점은 바닥 높이라 몸통 높이(100)로, 타깃은 눈 높이(60)로 올려 검사한다
+	UEnvQueryTest_Trace* SightTest = NewObject<UEnvQueryTest_Trace>(Option, NAME_None, RF_Transactional);
+	SightTest->Context = TargetContext;
+	SightTest->TestPurpose = EEnvTestPurpose::Filter;
+	SightTest->BoolValue.DefaultValue = (Kind == ELeeRangedQueryKind::Cover);
+	SightTest->ItemHeightOffset.DefaultValue = 100.0f;
+	SightTest->ContextHeightOffset.DefaultValue = 60.0f;
+	SightTest->TestComment = Kind == ELeeRangedQueryKind::Cover ? TEXT("타깃 눈에 안 보이는 지점만 (숨는 곳)") : TEXT("타깃이 보이는 지점만 (쏠 수 있는 곳)");
+	Option->Tests.Add(SightTest);
+
+	// 5) 점수: 나에게서 가까울수록 높음 (짧게 움직이기)
+	UEnvQueryTest_Distance* NearSelf = NewObject<UEnvQueryTest_Distance>(Option, NAME_None, RF_Transactional);
+	NearSelf->TestMode = EEnvTestDistance::Distance2D;
+	NearSelf->DistanceTo = UEnvQueryContext_Querier::StaticClass();
+	NearSelf->TestPurpose = EEnvTestPurpose::Score;
+	NearSelf->ScoringEquation = EEnvTestScoreEquation::InverseLinear;
+	NearSelf->TestComment = TEXT("가까운 지점일수록 높은 점수");
+	Option->Tests.Add(NearSelf);
+
+	for (int32 Index = 0; Index < Option->Tests.Num(); ++Index)
+	{
+		Option->Tests[Index]->TestOrder = Index;
+	}
+
+	FAssetRegistryModule::AssetCreated(Query);
+	Package->MarkPackageDirty();
+	const FString FileName = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	if (!UPackage::SavePackage(Package, Query, *FileName, SaveArgs))
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] BuildRangedPositionQuery: 저장 실패: %s"), *FileName);
+		return nullptr;
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[LeeAuthoring] 원거리 위치 EQS 생성 (%s, 반경 %.0f~%.0f, 타깃 최소 %.0f): %s"),
+		Kind == ELeeRangedQueryKind::Cover ? TEXT("엄폐") : Kind == ELeeRangedQueryKind::Peek ? TEXT("엿보기") : TEXT("가까운 재배치"),
+		InnerRadius, OuterRadius, MinTargetDistance, *PackageName);
+	return Query;
+}
+#pragma endregion
+
+#pragma region 26.12.02 추가 - 일반 적 공용 전투 트리
+namespace LeeAuthoring
+{
+	/** 진입 조건: 평가기 bool 출력 == bExpected */
+	void AddBoolCondition(UStateTreeEditorData& EditorData, UStateTreeState& State, const FStateTreeEditorNode& EvalNode,
+	                      const TCHAR* Property, bool bExpected)
+	{
+		TStateTreeEditorNode<FStateTreeCompareBoolCondition>& Cond = State.AddEnterCondition<FStateTreeCompareBoolCondition>();
+		Cond.GetInstanceData().bRight = bExpected;
+		EditorData.AddPropertyBinding(EvalNode, Property, Cond, TEXT("bLeft"));
+	}
+
+	/** OnTick 전이: 평가기 bool 출력 == bExpected 이면 Target으로 */
+	void AddBoolTransition(UStateTreeEditorData& EditorData, UStateTreeState& State, UStateTreeState& Target, const FStateTreeEditorNode& EvalNode,
+	                       const TCHAR* Property, bool bExpected, EStateTreeTransitionPriority Priority = EStateTreeTransitionPriority::Normal)
+	{
+		FStateTreeTransition& Transition = State.AddTransition(EStateTreeTransitionTrigger::OnTick, EStateTreeTransitionType::GotoState, &Target);
+		Transition.Priority = Priority;
+		TStateTreeEditorNode<FStateTreeCompareBoolCondition>& Cond = Transition.AddCondition<FStateTreeCompareBoolCondition>();
+		Cond.GetInstanceData().bRight = bExpected;
+		EditorData.AddPropertyBinding(EvalNode, Property, Cond, TEXT("bLeft"));
+	}
+
+	/** 걷기/달리기 태스크 — 속도는 평가기 출력(데이터 에셋 값)에 바인딩 */
+	void AddGait(UStateTreeEditorData& EditorData, UStateTreeState& State, const FStateTreeEditorNode& EvalNode, ELeeMovementGait Gait)
+	{
+		TStateTreeEditorNode<FLeeStateTreeTask_SetMovementGait>& Task = State.AddTask<FLeeStateTreeTask_SetMovementGait>();
+		Task.GetInstanceData().Gait = Gait;
+		EditorData.AddPropertyBinding(EvalNode, TEXT("WalkSpeed"), Task, TEXT("WalkSpeed"));
+		EditorData.AddPropertyBinding(EvalNode, TEXT("RunSpeed"), Task, TEXT("RunSpeed"));
+	}
+
+	/** 확률로 가드를 드는 방패 가드 태스크 — ChanceProperty는 평가기 출력 이름 (가드가 없는 적은 데이터에서 0) */
+	void AddShieldGuard(UStateTreeEditorData& EditorData, UStateTreeState& State, const FStateTreeEditorNode& EvalNode, const TCHAR* ChanceProperty)
+	{
+		TStateTreeEditorNode<FLeeStateTreeTask_ShieldGuard>& Task = State.AddTask<FLeeStateTreeTask_ShieldGuard>();
+		EditorData.AddPropertyBinding(EvalNode, TEXT("TargetActor"), Task, TEXT("TargetActor"));
+		EditorData.AddPropertyBinding(EvalNode, TEXT("bShouldRefreshPerfect"), Task, TEXT("bShouldRefreshPerfect"));
+		EditorData.AddPropertyBinding(EvalNode, ChanceProperty, Task, TEXT("KeepChance"));
+	}
+
+	/** 타깃 둘레 돌기 태스크 — 반경·시간·방향 전환 주기를 평가기 출력에 바인딩 */
+	TStateTreeEditorNode<FLeeStateTreeTask_StrafeAroundTarget>& AddStrafe(UStateTreeEditorData& EditorData, UStateTreeState& State,
+	                                                                       const FStateTreeEditorNode& EvalNode, const TCHAR* RadiusProperty)
+	{
+		TStateTreeEditorNode<FLeeStateTreeTask_StrafeAroundTarget>& Task = State.AddTask<FLeeStateTreeTask_StrafeAroundTarget>();
+		EditorData.AddPropertyBinding(EvalNode, TEXT("TargetActor"), Task, TEXT("TargetActor"));
+		EditorData.AddPropertyBinding(EvalNode, RadiusProperty, Task, TEXT("StrafeRadius"));
+		EditorData.AddPropertyBinding(EvalNode, TEXT("StrafeMinSeconds"), Task, TEXT("MinDuration"));
+		EditorData.AddPropertyBinding(EvalNode, TEXT("StrafeMaxSeconds"), Task, TEXT("MaxDuration"));
+		EditorData.AddPropertyBinding(EvalNode, TEXT("StrafeDirectionChangeInterval"), Task, TEXT("DirectionChangeInterval"));
+		return Task;
+	}
+
+	/** EQS 지점 이동 태스크 — 쿼리는 평가기 출력(데이터 에셋의 EQS)에 바인딩 */
+	TStateTreeEditorNode<FLeeStateTreeTask_MoveToEQSLocation>& AddEqsMove(UStateTreeEditorData& EditorData, UStateTreeState& State,
+	                                                                      const FStateTreeEditorNode& EvalNode, const TCHAR* QueryProperty)
+	{
+		TStateTreeEditorNode<FLeeStateTreeTask_MoveToEQSLocation>& Task = State.AddTask<FLeeStateTreeTask_MoveToEQSLocation>();
+		EditorData.AddPropertyBinding(EvalNode, TEXT("TargetActor"), Task, TEXT("TargetActor"));
+		EditorData.AddPropertyBinding(EvalNode, QueryProperty, Task, TEXT("QueryTemplate"));
+		return Task;
+	}
+
+	/** 공격 가능 조건 노드에 타깃·토큰 바인딩 */
+	template<typename TNode>
+	void BindAttackInputs(UStateTreeEditorData& EditorData, const FStateTreeEditorNode& EvalNode, TNode& Node)
+	{
+		EditorData.AddPropertyBinding(EvalNode, TEXT("TargetActor"), Node, TEXT("TargetActor"));
+		EditorData.AddPropertyBinding(EvalNode, TEXT("AttackTokenComponent"), Node, TEXT("TokenComponent"));
+	}
+
+	/**
+	 * 대기·이동·후딜 중 끊고 들어가는 전이 3개 (High).
+	 * 가드 감지 → React, 회피 감지 → React, 끼어드는 공격(반격·근접 우선) 가능 → InterruptAttack
+	 * 26.12.02 수정 - bIncludeAttack=false면 반응 전이 2개만 둔다 (공격 후딜은 끼어드는 공격으로 끊지 않음 —
+	 *                 근접 우선이 후딜을 끊어 2.5초 박자로 반복되던 문제)
+	 */
+	void AddInterruptTransitions(UStateTreeEditorData& EditorData, UStateTreeState& State, UStateTreeState& React, UStateTreeState& InterruptAttack,
+	                             const FStateTreeEditorNode& EvalNode, bool bIncludeAttack = true)
+	{
+		FStateTreeTransition& ToGuard = State.AddTransition(EStateTreeTransitionTrigger::OnTick, EStateTreeTransitionType::GotoState, &React);
+		ToGuard.Priority = EStateTreeTransitionPriority::High;
+		TStateTreeEditorNode<FLeeStateTreeCondition_CanReactWithGuard>& GuardCond = ToGuard.AddCondition<FLeeStateTreeCondition_CanReactWithGuard>();
+		EditorData.AddPropertyBinding(EvalNode, TEXT("bShouldGuardNow"), GuardCond, TEXT("bShouldGuardNow"));
+		EditorData.AddPropertyBinding(EvalNode, TEXT("bIsTargetInFront"), GuardCond, TEXT("bIsTargetInFront"));
+
+		AddDodgeTransition(EditorData, State, React, EvalNode);
+
+		if (!bIncludeAttack)
+		{
+			return;
+		}
+
+		FStateTreeTransition& ToAttack = State.AddTransition(EStateTreeTransitionTrigger::OnTick, EStateTreeTransitionType::GotoState, &InterruptAttack);
+		ToAttack.Priority = EStateTreeTransitionPriority::High;
+		TStateTreeEditorNode<FLeeStateTreeCondition_CanSelectAttack>& AttackCond = ToAttack.AddCondition<FLeeStateTreeCondition_CanSelectAttack>();
+		AttackCond.GetInstanceData().bInterruptOnly = true;
+		BindAttackInputs(EditorData, EvalNode, AttackCond);
+	}
+
+	/** 실패 시 Root로 가되 같은 틱에 다시 실패하는 반복을 늦추는 지연 전이 */
+	void AddDelayedFailToRoot(UStateTreeState& State, UStateTreeState& Root)
+	{
+		FStateTreeTransition& Failed = State.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Root);
+		Failed.bDelayTransition = true;
+		Failed.DelayDuration = 0.5f;
+		Failed.DelayRandomVariance = 0.2f;
+	}
+}
+
+// 일반 적 공용 전투 트리를 새 버전으로 생성·컴파일·저장한다 (숫자는 모두 평가기 출력 = 데이터 에셋 값에 바인딩)
+UStateTree* ULeeStateTreeAuthoringLibrary::BuildSharedEnemyCombatTree(const FString& PackagePath, const FString& BaseAssetName,
+	TSubclassOf<UStateTreeTaskBlueprintBase> PatrolTaskClass)
+{
+	using namespace LeeAuthoring;
+
+	const FString AssetName = MakeVersionedAssetName(PackagePath, BaseAssetName);
+	if (AssetName.IsEmpty())
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] BuildSharedEnemyCombatTree: 사용 가능한 버전 이름이 없습니다: %s"), *BaseAssetName);
+		return nullptr;
+	}
+
+	const FString PackageName = PackagePath / AssetName;
+	UPackage* Package = CreatePackage(*PackageName);
+	UStateTree* StateTree = NewObject<UStateTree>(Package, UStateTree::StaticClass(), *AssetName, RF_Public | RF_Standalone | RF_Transactional);
+
+	// EditorData + AI 스키마 (BuildEnemyCombatStateTree와 같은 절차)
+	const TNonNullSubclassOf<UStateTreeEditorData> EditorDataClass =
+		FStateTreeEditorModule::GetModule().GetEditorDataClass(UStateTreeAIComponentSchema::StaticClass());
+	UStateTreeEditorData* EditorData = NewObject<UStateTreeEditorData>(StateTree, EditorDataClass, NAME_None, RF_Transactional);
+	EditorData->Schema = NewObject<UStateTreeSchema>(EditorData, UStateTreeAIComponentSchema::StaticClass());
+	StateTree->EditorData = EditorData;
+
+	// 26.12.02 추가 - 순찰 BP 태스크의 AIController 변수가 BP 컨트롤러 타입이면, 스키마의 컨트롤러 클래스도 같게 맞춘다.
+	// 다르면 그 Context 변수가 자동 연결되지 않아 컴파일이 실패한다 (기존 트리는 에디터에서 손으로 맞춰 둔 값)
+	if (PatrolTaskClass)
+	{
+		const FObjectProperty* ControllerProperty = FindFProperty<FObjectProperty>(PatrolTaskClass.Get(), TEXT("AIController"));
+		FClassProperty* SchemaClassProperty = FindFProperty<FClassProperty>(UStateTreeAIComponentSchema::StaticClass(), TEXT("AIControllerClass"));
+		if (ControllerProperty && SchemaClassProperty && ControllerProperty->PropertyClass->IsChildOf(AAIController::StaticClass()))
+		{
+			SchemaClassProperty->SetObjectPropertyValue_InContainer(EditorData->Schema, ControllerProperty->PropertyClass);
+
+			// 값만 바꾸면 스키마의 Context 정보(ContextDataDescs)가 갱신되지 않는다.
+			// 에디터에서 편집할 때처럼 변경 알림을 보내야 스키마가 컨트롤러 Context 타입을 새 클래스로 바꾼다 (26.12.02 v02 생성 실패 원인)
+			FEditPropertyChain PropertyChain;
+			PropertyChain.AddHead(SchemaClassProperty);
+			PropertyChain.SetActivePropertyNode(SchemaClassProperty);
+			FPropertyChangedEvent ChangeEvent(SchemaClassProperty, EPropertyChangeType::ValueSet);
+			FPropertyChangedChainEvent ChainEvent(PropertyChain, ChangeEvent);
+			EditorData->Schema->PostEditChangeChainProperty(ChainEvent);
+		}
+	}
+
+	TStateTreeEditorNode<FLeeStateTreeEvaluator_CombatContext>& Eval = EditorData->AddEvaluator<FLeeStateTreeEvaluator_CombatContext>();
+
+	UStateTreeState& Root = EditorData->AddRootState();
+	Root.SelectionBehavior = EStateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
+
+	// =====================================================================
+	// Combat — 타깃이 있는 동안. 자식: React → Attack → Maneuver → Recover(전이로만 들어감)
+	// =====================================================================
+	UStateTreeState& Combat = Root.AddChildState(TEXT("Combat"));
+	Combat.SelectionBehavior = EStateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
+	AddBoolCondition(*EditorData, Combat, Eval, TEXT("bHasTarget"), true);
+	// 타깃을 잃으면 무엇을 하든 다시 고른다 (→ Idle)
+	AddBoolTransition(*EditorData, Combat, Root, Eval, TEXT("bHasTarget"), false);
+
+	UStateTreeState& React = Combat.AddChildState(TEXT("React"));
+	// 26.12.03 추가 - 원거리 몹 엄폐 (조준당하면 숨었다가 엿보고 쏜다). 데이터 bUseCover인 몹만 진입
+	UStateTreeState& Cover = Combat.AddChildState(TEXT("Cover"));
+	UStateTreeState& Attack = Combat.AddChildState(TEXT("Attack"));
+	UStateTreeState& Maneuver = Combat.AddChildState(TEXT("Maneuver"));
+	UStateTreeState& Recover = Combat.AddChildState(TEXT("Recover"));
+	// 26.12.02 추가 - 끼어드는 공격(반격·근접 우선)만 고르는 공격 상태. 대기·후딜을 끊는 전이로만 들어온다
+	// (일반 Attack으로 들어가면 일반 공격이 뽑혀 근접 우선 간격이 기록되지 않고, 후딜이 매번 끊긴다)
+	UStateTreeState& InterruptAttack = Combat.AddChildState(TEXT("InterruptAttack"));
+	// 26.12.03 추가 - 공격 뒤 지금 거리 그대로 옆으로 잠깐 이동 (데이터 SidestepChance 확률, 공격 완료 전이로만 들어온다)
+	UStateTreeState& Sidestep = Combat.AddChildState(TEXT("Sidestep"));
+
+	// 26.12.03 추가 - 대기·이동 중 "엄폐해야 함"이면 바로 Cover로 (공격 중에는 끊지 않는다 — 쏘던 화살은 쏜다)
+	auto AddCoverTransition = [&](UStateTreeState& State)
+	{
+		AddBoolTransition(*EditorData, State, Cover, Eval, TEXT("bShouldTakeCover"), true, EStateTreeTransitionPriority::High);
+	};
+
+	// --- React: 플레이어 공격 감지 시 가드 / 마법 쉴드 / 회피 (근접 거리, 반격 기회가 아닐 때) ---
+	React.SelectionBehavior = EStateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
+	AddBoolCondition(*EditorData, React, Eval, TEXT("bIsCloseTier"), true);
+	{
+		TStateTreeEditorNode<FLeeStateTreeCondition_SelfHasGameplayTag>& NotCounter = React.AddEnterCondition<FLeeStateTreeCondition_SelfHasGameplayTag>();
+		NotCounter.GetInstanceData().Tag = MyTags::Souls::Status_CounterWindow;
+		NotCounter.GetInstanceData().bInvert = true;
+	}
+
+	UStateTreeState& Guard = React.AddChildState(TEXT("Guard"));
+	UStateTreeState& Shield = React.AddChildState(TEXT("Shield"));
+	UStateTreeState& Dodge = React.AddChildState(TEXT("Dodge"));
+
+	// Guard: 가드 어빌리티가 있는 적 (방패)
+	{
+		TStateTreeEditorNode<FLeeStateTreeCondition_SelfHasAbility>& HasGuard = Guard.AddEnterCondition<FLeeStateTreeCondition_SelfHasAbility>();
+		HasGuard.GetInstanceData().AbilityTag = MyTags::Souls::Ability_Guard;
+		TStateTreeEditorNode<FLeeStateTreeCondition_CanReactWithGuard>& GuardCond = Guard.AddEnterCondition<FLeeStateTreeCondition_CanReactWithGuard>();
+		EditorData->AddPropertyBinding(Eval, TEXT("bShouldGuardNow"), GuardCond, TEXT("bShouldGuardNow"));
+		EditorData->AddPropertyBinding(Eval, TEXT("bIsTargetInFront"), GuardCond, TEXT("bIsTargetInFront"));
+
+		TStateTreeEditorNode<FLeeStateTreeTask_ReactiveGuard>& GuardTask = Guard.AddTask<FLeeStateTreeTask_ReactiveGuard>();
+		GuardTask.GetInstanceData().MinDuration = 10.f; // 위협이 끝나면 끝나므로 시간으로는 끝나지 않게
+		GuardTask.GetInstanceData().MaxDuration = 10.f;
+		EditorData->AddPropertyBinding(Eval, TEXT("TargetActor"), GuardTask, TEXT("TargetActor"));
+		EditorData->AddPropertyBinding(Eval, TEXT("bGuardThreatActive"), GuardTask, TEXT("bGuardThreatActive"));
+
+		Guard.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Root);
+		Guard.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Root);
+		AddDodgeTransition(*EditorData, Guard, Dodge, Eval); // 가드 중 다음 타격에 회피가 뽑히면 회피로
+	}
+
+	// Shield: 마법 쉴드 어빌리티가 있는 적 — 쉴드를 켜고 크게 돌며 거리를 벌린다
+	{
+		TStateTreeEditorNode<FLeeStateTreeCondition_SelfHasAbility>& HasShield = Shield.AddEnterCondition<FLeeStateTreeCondition_SelfHasAbility>();
+		HasShield.GetInstanceData().AbilityTag = MyTags::Souls::Ability_MagicShield;
+		AddBoolCondition(*EditorData, Shield, Eval, TEXT("bShouldGuardNow"), true);
+		TStateTreeEditorNode<FLeeStateTreeCondition_SelfHasGameplayTag>& NotCooldown = Shield.AddEnterCondition<FLeeStateTreeCondition_SelfHasGameplayTag>();
+		NotCooldown.GetInstanceData().Tag = MyTags::Souls::Cooldown_MagicShield;
+		NotCooldown.GetInstanceData().bInvert = true;
+
+		TStateTreeEditorNode<FLeeStateTreeTask_ActivateAbility>& ShieldTask = Shield.AddTask<FLeeStateTreeTask_ActivateAbility>();
+		ShieldTask.GetInstanceData().AbilityTag = MyTags::Souls::Ability_MagicShield;
+		ShieldTask.GetInstanceData().bUseTagPollingFallback = false; // 쉴드는 공격 태그가 없다
+
+		AddGait(*EditorData, Shield, Eval, ELeeMovementGait::Walk);
+		TStateTreeEditorNode<FLeeStateTreeTask_StrafeAroundTarget>& ShieldStrafe = AddStrafe(*EditorData, Shield, Eval, TEXT("ShieldStrafeRadius"));
+		ShieldStrafe.GetNode().bConsideredForCompletion = false; // 상태 종료는 쉴드 어빌리티 종료로만
+		ShieldStrafe.GetInstanceData().RadiusRecoverySpeed = 450.f;
+
+		Shield.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Root);
+		AddDelayedFailToRoot(Shield, Root);
+		AddDodgeTransition(*EditorData, Shield, Dodge, Eval);
+	}
+
+	// Dodge: 회피·퍼펙트 회피 → 퍼펙트면 바로 반격(Attack이 반격 공격을 먼저 고른다)
+	{
+		TStateTreeEditorNode<FLeeStateTreeCondition_CanReactWithDodge>& DodgeCond = Dodge.AddEnterCondition<FLeeStateTreeCondition_CanReactWithDodge>();
+		EditorData->AddPropertyBinding(Eval, TEXT("bShouldDodgeNow"), DodgeCond, TEXT("bShouldDodgeNow"));
+
+		TStateTreeEditorNode<FLeeStateTreeTask_ActivateAbility>& DodgeTask = Dodge.AddTask<FLeeStateTreeTask_ActivateAbility>();
+		DodgeTask.GetInstanceData().AbilityTag = MyTags::Souls::Ability_Dodge;
+		DodgeTask.GetInstanceData().TimeoutSeconds = 3.f;
+		DodgeTask.GetInstanceData().bUseTagPollingFallback = false;
+
+		Dodge.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Root);
+		Dodge.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Root);
+
+		FStateTreeTransition& ToCounter = Dodge.AddTransition(EStateTreeTransitionTrigger::OnTick, EStateTreeTransitionType::GotoState, &Attack);
+		ToCounter.Priority = EStateTreeTransitionPriority::High;
+		TStateTreeEditorNode<FLeeStateTreeCondition_SelfHasGameplayTag>& WindowCond = ToCounter.AddCondition<FLeeStateTreeCondition_SelfHasGameplayTag>();
+		WindowCond.GetInstanceData().Tag = MyTags::Souls::Status_CounterWindow;
+	}
+
+	// --- 26.12.03 추가 - Cover: 조준당하면 숨는다 → 숨어서 기다린다 → 가까운 사격 지점으로 엿보러 나간다 (→ Root에서 Attack) ---
+	// 숨을 곳이 없으면 NoCover: 회피 또는 가드 자세 (가진 어빌리티 중 무작위)
+	{
+		Cover.SelectionBehavior = EStateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
+		AddBoolCondition(*EditorData, Cover, Eval, TEXT("bShouldTakeCover"), true);
+
+		// 엄폐 행동 동안 Status.AI.InCover — 평가기가 이 태그로 엄폐 쿨다운을 잰다
+		TStateTreeEditorNode<FLeeStateTreeTask_AddLooseTagWhileActive>& TagTask = Cover.AddTask<FLeeStateTreeTask_AddLooseTagWhileActive>();
+		TagTask.GetInstanceData().Tag = MyTags::Souls::Status_AI_InCover;
+		TagTask.GetNode().bConsideredForCompletion = false;
+
+		// 숨는 중에도 근접 공격에는 가드·회피로 반응한다
+		AddInterruptTransitions(*EditorData, Cover, React, InterruptAttack, Eval, /*bIncludeAttack*/false);
+
+		UStateTreeState& TakeCover = Cover.AddChildState(TEXT("TakeCover"));
+		UStateTreeState& Hide = Cover.AddChildState(TEXT("Hide"));
+		UStateTreeState& Peek = Cover.AddChildState(TEXT("Peek"));
+		UStateTreeState& NoCover = Cover.AddChildState(TEXT("NoCover"));
+
+		// TakeCover: 달려서 엄폐 지점으로 (타깃을 보지 않고 달린다)
+		AddGait(*EditorData, TakeCover, Eval, ELeeMovementGait::Run);
+		TStateTreeEditorNode<FLeeStateTreeTask_MoveToEQSLocation>& CoverMove = AddEqsMove(*EditorData, TakeCover, Eval, TEXT("CoverQuery"));
+		CoverMove.GetInstanceData().bFaceTargetWhileMoving = false;
+		CoverMove.GetInstanceData().bMoveToTargetOnQueryFail = false;
+		CoverMove.GetInstanceData().MaxMoveDuration = 3.f;
+		TakeCover.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Hide);
+		TakeCover.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &NoCover);
+
+		// Hide: 조준이 풀리고 잠시 뒤(또는 최대 시간) 엿보러
+		TStateTreeEditorNode<FLeeStateTreeTask_HideInCover>& HideTask = Hide.AddTask<FLeeStateTreeTask_HideInCover>();
+		EditorData->AddPropertyBinding(Eval, TEXT("bAimedAtByTarget"), HideTask, TEXT("bAimedAtByTarget"));
+		EditorData->AddPropertyBinding(Eval, TEXT("HideMinSeconds"), HideTask, TEXT("HideMinSeconds"));
+		EditorData->AddPropertyBinding(Eval, TEXT("HideMaxSeconds"), HideTask, TEXT("HideMaxSeconds"));
+		EditorData->AddPropertyBinding(Eval, TEXT("MaxHideSeconds"), HideTask, TEXT("MaxHideSeconds"));
+		Hide.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Peek);
+
+		// Peek: 타깃을 보며 걸어서 가까운 사격 지점으로 → Root (바로 Attack이 골린다)
+		AddGait(*EditorData, Peek, Eval, ELeeMovementGait::Walk);
+		TStateTreeEditorNode<FLeeStateTreeTask_MoveToEQSLocation>& PeekMove = AddEqsMove(*EditorData, Peek, Eval, TEXT("PeekQuery"));
+		PeekMove.GetInstanceData().bFaceTargetWhileMoving = true;
+		PeekMove.GetInstanceData().bMoveToTargetOnQueryFail = false;
+		PeekMove.GetInstanceData().MaxMoveDuration = 2.5f;
+		Peek.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Root);
+		Peek.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Root);
+
+		// NoCover: 회피 / 가드 자세 중 무작위 (가진 어빌리티만 후보)
+		NoCover.SelectionBehavior = EStateTreeStateSelectionBehavior::TrySelectChildrenAtRandom;
+		UStateTreeState& NoCoverDodge = NoCover.AddChildState(TEXT("NoCoverDodge"));
+		UStateTreeState& NoCoverGuard = NoCover.AddChildState(TEXT("NoCoverGuard"));
+		{
+			TStateTreeEditorNode<FLeeStateTreeCondition_SelfHasAbility>& HasDodge = NoCoverDodge.AddEnterCondition<FLeeStateTreeCondition_SelfHasAbility>();
+			HasDodge.GetInstanceData().AbilityTag = MyTags::Souls::Ability_Dodge;
+			TStateTreeEditorNode<FLeeStateTreeTask_ActivateAbility>& DodgeTask = NoCoverDodge.AddTask<FLeeStateTreeTask_ActivateAbility>();
+			DodgeTask.GetInstanceData().AbilityTag = MyTags::Souls::Ability_Dodge;
+			DodgeTask.GetInstanceData().TimeoutSeconds = 3.f;
+			DodgeTask.GetInstanceData().bUseTagPollingFallback = false;
+			NoCoverDodge.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Root);
+			NoCoverDodge.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Root);
+		}
+		{
+			TStateTreeEditorNode<FLeeStateTreeCondition_SelfHasAbility>& HasGuard = NoCoverGuard.AddEnterCondition<FLeeStateTreeCondition_SelfHasAbility>();
+			HasGuard.GetInstanceData().AbilityTag = MyTags::Souls::Ability_Guard;
+			TStateTreeEditorNode<FLeeStateTreeTask_ShieldGuard>& GuardTask = NoCoverGuard.AddTask<FLeeStateTreeTask_ShieldGuard>();
+			GuardTask.GetInstanceData().KeepChance = 1.f;
+			EditorData->AddPropertyBinding(Eval, TEXT("TargetActor"), GuardTask, TEXT("TargetActor"));
+			EditorData->AddPropertyBinding(Eval, TEXT("bShouldRefreshPerfect"), GuardTask, TEXT("bShouldRefreshPerfect"));
+			GuardTask.GetNode().bConsideredForCompletion = false;
+			TStateTreeEditorNode<FLeeStateTreeTask_CombatWait>& GuardWait = NoCoverGuard.AddTask<FLeeStateTreeTask_CombatWait>();
+			GuardWait.GetInstanceData().MinSeconds = 1.5f;
+			GuardWait.GetInstanceData().MaxSeconds = 2.5f;
+			EditorData->AddPropertyBinding(Eval, TEXT("TargetActor"), GuardWait, TEXT("TargetActor"));
+			// 조준이 풀리면 바로 가드를 내리고 다시 판단
+			AddBoolTransition(*EditorData, NoCoverGuard, Root, Eval, TEXT("bAimedAtByTarget"), false);
+			NoCoverGuard.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Root);
+			NoCoverGuard.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Root);
+		}
+		// 두 어빌리티가 모두 없으면 NoCover 선택이 실패한다 → Root로
+		NoCover.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Root);
+	}
+
+	// --- Attack: 공격 목록에서 골라 실행 (반격·근접 우선이 있으면 그것을 먼저) → (확률로 옆걸음) → Recover ---
+	{
+		TStateTreeEditorNode<FLeeStateTreeCondition_CanSelectAttack>& CanAttack = Attack.AddEnterCondition<FLeeStateTreeCondition_CanSelectAttack>();
+		BindAttackInputs(*EditorData, Eval, CanAttack);
+
+		TStateTreeEditorNode<FLeeStateTreeTask_PerformAttack>& AttackTask = Attack.AddTask<FLeeStateTreeTask_PerformAttack>();
+		BindAttackInputs(*EditorData, Eval, AttackTask);
+
+		// 26.12.03 추가 - 옆걸음을 쓰는 몹은 SidestepChance 확률로 후딜 대신 옆걸음 (앞의 전이가 먼저 검사된다)
+		FStateTreeTransition& ToSidestep = Attack.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Sidestep);
+		{
+			TStateTreeEditorNode<FStateTreeCompareBoolCondition>& UseCond = ToSidestep.AddCondition<FStateTreeCompareBoolCondition>();
+			UseCond.GetInstanceData().bRight = true;
+			EditorData->AddPropertyBinding(Eval, TEXT("bUseSidestep"), UseCond, TEXT("bLeft"));
+			TStateTreeEditorNode<FStateTreeRandomCondition>& RandomCond = ToSidestep.AddCondition<FStateTreeRandomCondition>();
+			EditorData->AddPropertyBinding(Eval, TEXT("SidestepChance"), RandomCond, TEXT("Threshold"));
+		}
+		Attack.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Recover);
+		AddDelayedFailToRoot(Attack, Root);
+	}
+
+	// --- 26.12.03 추가 - Sidestep: 지금 거리 그대로 타깃 둘레를 잠깐 걷는다 (반경 = 현재 중심 거리) → Root ---
+	{
+		AddGait(*EditorData, Sidestep, Eval, ELeeMovementGait::Walk);
+		TStateTreeEditorNode<FLeeStateTreeTask_StrafeAroundTarget>& SideTask = Sidestep.AddTask<FLeeStateTreeTask_StrafeAroundTarget>();
+		EditorData->AddPropertyBinding(Eval, TEXT("TargetActor"), SideTask, TEXT("TargetActor"));
+		EditorData->AddPropertyBinding(Eval, TEXT("CenterDistanceToTarget"), SideTask, TEXT("StrafeRadius"));
+		SideTask.GetInstanceData().MinDuration = 0.8f;
+		SideTask.GetInstanceData().MaxDuration = 1.4f;
+		SideTask.GetInstanceData().DirectionChangeInterval = 10.f;
+
+		Sidestep.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Root);
+		Sidestep.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Root);
+		AddCoverTransition(Sidestep);
+		AddInterruptTransitions(*EditorData, Sidestep, React, InterruptAttack, Eval, /*bIncludeAttack*/false);
+	}
+
+	// --- InterruptAttack: 끼어드는 공격만 골라 실행 → Recover (Attack과 같고 선택 범위만 다르다) ---
+	{
+		TStateTreeEditorNode<FLeeStateTreeCondition_CanSelectAttack>& CanAttack = InterruptAttack.AddEnterCondition<FLeeStateTreeCondition_CanSelectAttack>();
+		CanAttack.GetInstanceData().bInterruptOnly = true;
+		BindAttackInputs(*EditorData, Eval, CanAttack);
+
+		TStateTreeEditorNode<FLeeStateTreeTask_PerformAttack>& AttackTask = InterruptAttack.AddTask<FLeeStateTreeTask_PerformAttack>();
+		AttackTask.GetInstanceData().bInterruptOnly = true;
+		BindAttackInputs(*EditorData, Eval, AttackTask);
+
+		InterruptAttack.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Recover);
+		AddDelayedFailToRoot(InterruptAttack, Root);
+	}
+
+	// --- Recover: 방금 공격의 후딜 동안 대기 (가드는 데이터 확률로). 반응·끼어드는 공격은 받는다 ---
+	{
+		TStateTreeEditorNode<FLeeStateTreeTask_CombatWait>& WaitTask = Recover.AddTask<FLeeStateTreeTask_CombatWait>();
+		WaitTask.GetInstanceData().bUseAttackRecover = true;
+		WaitTask.GetInstanceData().bEndOnTierChange = true;
+		EditorData->AddPropertyBinding(Eval, TEXT("TargetActor"), WaitTask, TEXT("TargetActor"));
+		EditorData->AddPropertyBinding(Eval, TEXT("HoldMinSeconds"), WaitTask, TEXT("MinSeconds"));
+		EditorData->AddPropertyBinding(Eval, TEXT("HoldMaxSeconds"), WaitTask, TEXT("MaxSeconds"));
+		EditorData->AddPropertyBinding(Eval, TEXT("DistanceTier"), WaitTask, TEXT("DistanceTier"));
+		AddShieldGuard(*EditorData, Recover, Eval, TEXT("HoldGuardChance"));
+
+		Recover.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Root);
+		// 후딜은 가드·회피 반응으로만 끊는다 (끼어드는 공격으로 끊으면 공격별 후딜이 무의미해진다)
+		AddInterruptTransitions(*EditorData, Recover, React, InterruptAttack, Eval, /*bIncludeAttack*/false);
+		AddCoverTransition(Recover); // 26.12.03 추가
+	}
+
+	// --- Maneuver: 공격할 수 없을 때 — 후퇴 / 재배치 / 접근 / 돌기 / 제자리 대기 (앞에서부터 고른다) ---
+	Maneuver.SelectionBehavior = EStateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
+	AddInterruptTransitions(*EditorData, Maneuver, React, InterruptAttack, Eval); // 부모에 두면 모든 자식에 적용된다
+	AddCoverTransition(Maneuver); // 26.12.03 추가 - 이동·대기 중 조준당하면 숨는다
+
+	UStateTreeState& Retreat = Maneuver.AddChildState(TEXT("Retreat"));
+	UStateTreeState& Reposition = Maneuver.AddChildState(TEXT("Reposition"));
+	UStateTreeState& ApproachRun = Maneuver.AddChildState(TEXT("ApproachRun"));
+	UStateTreeState& ApproachWalk = Maneuver.AddChildState(TEXT("ApproachWalk"));
+	UStateTreeState& Strafe = Maneuver.AddChildState(TEXT("Strafe"));
+	UStateTreeState& Hold = Maneuver.AddChildState(TEXT("Hold"));
+
+	// Retreat: 스태미나가 기준 아래면 가드를 든 채 크게 돌며 물러난다 → 회복하면 다시 판단
+	{
+		AddBoolCondition(*EditorData, Retreat, Eval, TEXT("bShouldRetreat"), true);
+		AddGait(*EditorData, Retreat, Eval, ELeeMovementGait::Walk);
+		AddShieldGuard(*EditorData, Retreat, Eval, TEXT("StrafeGuardChance"));
+		AddStrafe(*EditorData, Retreat, Eval, TEXT("RetreatRadius"));
+
+		AddBoolTransition(*EditorData, Retreat, Root, Eval, TEXT("bRetreatRecovered"), true);
+		Retreat.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Hold);
+		Retreat.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Hold);
+	}
+
+	// Reposition: 원거리 적 — 가깝지 않으면 EQS 지점으로 타깃을 보며 걸어서 자리를 옮긴다 → Hold
+	{
+		AddBoolCondition(*EditorData, Reposition, Eval, TEXT("bUseReposition"), true);
+		AddBoolCondition(*EditorData, Reposition, Eval, TEXT("bIsCloseTier"), false);
+		AddGait(*EditorData, Reposition, Eval, ELeeMovementGait::Walk);
+		TStateTreeEditorNode<FLeeStateTreeTask_MoveToEQSLocation>& MoveTask = AddEqsMove(*EditorData, Reposition, Eval, TEXT("RepositionQuery"));
+		MoveTask.GetInstanceData().bFaceTargetWhileMoving = true;
+		MoveTask.GetInstanceData().bMoveToTargetOnQueryFail = false;
+		EditorData->AddPropertyBinding(Eval, TEXT("RepositionMaxSeconds"), MoveTask, TEXT("MaxMoveDuration"));
+
+		// 성공이든 실패(EQS 결과 없음)든 Hold로 — 실패 즉시 재배치를 다시 골라 반복하던 문제를 막는다
+		Reposition.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Hold);
+		Reposition.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Hold);
+	}
+
+	// ApproachRun / ApproachWalk: 근접 적 — 멀면 달리고, 중간이면 (방패를 든 채) 걸어서 플레이어 둘레 빈 지점으로 접근
+	auto BuildApproach = [&](UStateTreeState& State, const TCHAR* TierProperty, ELeeMovementGait Gait, bool bWithGuard)
+	{
+		AddBoolCondition(*EditorData, State, Eval, TEXT("bUseApproach"), true);
+		AddBoolCondition(*EditorData, State, Eval, TierProperty, true);
+		AddGait(*EditorData, State, Eval, Gait);
+		if (bWithGuard)
+		{
+			AddShieldGuard(*EditorData, State, Eval, TEXT("ApproachGuardChance"));
+		}
+		TStateTreeEditorNode<FLeeStateTreeTask_MoveToEQSLocation>& MoveTask = AddEqsMove(*EditorData, State, Eval, TEXT("ApproachQuery"));
+		MoveTask.GetInstanceData().bFaceTargetWhileMoving = false;
+		MoveTask.GetInstanceData().bMoveToTargetOnQueryFail = true;
+		MoveTask.GetInstanceData().MaxMoveDuration = 30.f; // 거리 구간이 바뀌면 전이로 먼저 빠져나간다
+		EditorData->AddPropertyBinding(Eval, TEXT("ApproachRequeryInterval"), MoveTask, TEXT("RequeryInterval"));
+
+		// 거리 구간이 바뀌면 다시 고른다 (속도·가드 전환)
+		AddBoolTransition(*EditorData, State, Root, Eval, TierProperty, false);
+		State.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Root);
+		State.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Root);
+	};
+	BuildApproach(ApproachRun, TEXT("bIsFarTier"), ELeeMovementGait::Run, false);
+	BuildApproach(ApproachWalk, TEXT("bIsMidTier"), ELeeMovementGait::Walk, true);
+
+	// Strafe: 가까운데 공격할 수 없으면(토큰 없음·쿨다운) 타깃 둘레를 돈다 → Hold
+	{
+		AddBoolCondition(*EditorData, Strafe, Eval, TEXT("bIsCloseTier"), true);
+		AddGait(*EditorData, Strafe, Eval, ELeeMovementGait::Walk);
+		AddShieldGuard(*EditorData, Strafe, Eval, TEXT("StrafeGuardChance"));
+		AddStrafe(*EditorData, Strafe, Eval, TEXT("StrafeRadius"));
+
+		AddBoolTransition(*EditorData, Strafe, Root, Eval, TEXT("bIsCloseTier"), false);
+		Strafe.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Hold);
+		Strafe.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &Hold);
+	}
+
+	// Hold: 제자리 대기 (조건 없음 = 마지막 대안). 공격할 수 있게 되면 바로 공격, 거리 구간이 바뀌면 다시 판단
+	{
+		TStateTreeEditorNode<FLeeStateTreeTask_CombatWait>& WaitTask = Hold.AddTask<FLeeStateTreeTask_CombatWait>();
+		WaitTask.GetInstanceData().bEndOnTierChange = true;
+		EditorData->AddPropertyBinding(Eval, TEXT("TargetActor"), WaitTask, TEXT("TargetActor"));
+		EditorData->AddPropertyBinding(Eval, TEXT("HoldMinSeconds"), WaitTask, TEXT("MinSeconds"));
+		EditorData->AddPropertyBinding(Eval, TEXT("HoldMaxSeconds"), WaitTask, TEXT("MaxSeconds"));
+		EditorData->AddPropertyBinding(Eval, TEXT("DistanceTier"), WaitTask, TEXT("DistanceTier"));
+		AddShieldGuard(*EditorData, Hold, Eval, TEXT("HoldGuardChance"));
+
+		FStateTreeTransition& ToAttack = Hold.AddTransition(EStateTreeTransitionTrigger::OnTick, EStateTreeTransitionType::GotoState, &Attack);
+		TStateTreeEditorNode<FLeeStateTreeCondition_CanSelectAttack>& AttackCond = ToAttack.AddCondition<FLeeStateTreeCondition_CanSelectAttack>();
+		BindAttackInputs(*EditorData, Eval, AttackCond);
+		Hold.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &Root);
+	}
+
+	// =====================================================================
+	// Idle — 타깃이 없을 때 순찰 (Combat이 진입 조건으로 거부했을 때만 선택된다)
+	// =====================================================================
+	UStateTreeState& Idle = Root.AddChildState(TEXT("Idle"));
+	Idle.SelectionBehavior = EStateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
+	AddGait(*EditorData, Idle, Eval, ELeeMovementGait::Walk); // 끝나지 않는 태스크 — 타깃이 생길 때까지 머문다
+	AddBoolTransition(*EditorData, Idle, Root, Eval, TEXT("bHasTarget"), true);
+
+	if (PatrolTaskClass)
+	{
+		UStateTreeState& PatrolMove = Idle.AddChildState(TEXT("PatrolMove"));
+		UStateTreeState& PatrolWait = Idle.AddChildState(TEXT("PatrolWait"));
+
+		// BP 태스크는 AddTask<T>로 만들 수 없어 에디터 방식대로 직접 채운다 (AddIdlePatrol과 같음)
+		FStateTreeEditorNode& PatrolNode = PatrolMove.Tasks.AddDefaulted_GetRef();
+		PatrolNode.ID = FGuid::NewGuid();
+		PatrolNode.Node.InitializeAs<FStateTreeBlueprintTaskWrapper>();
+		PatrolNode.Node.GetMutable<FStateTreeBlueprintTaskWrapper>().TaskClass = PatrolTaskClass;
+		PatrolNode.InstanceObject = NewObject<UObject>(EditorData, PatrolTaskClass.Get(), NAME_None, RF_Transactional);
+		EditorData->AddPropertyBinding(Eval, TEXT("PatrolTag"), PatrolNode, TEXT("PatrolTag")); // 순찰 태그는 데이터 에셋 값
+
+		TStateTreeEditorNode<FStateTreeMoveToTask>& MoveTask = PatrolMove.AddTask<FStateTreeMoveToTask>();
+		EditorData->AddPropertyBinding(PatrolNode, TEXT("NextPatrolLocation"), MoveTask, TEXT("Destination"));
+		PatrolMove.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &PatrolWait);
+		PatrolMove.AddTransition(EStateTreeTransitionTrigger::OnStateFailed, EStateTreeTransitionType::GotoState, &PatrolWait);
+
+		TStateTreeEditorNode<FLeeStateTreeTask_CombatWait>& WaitTask = PatrolWait.AddTask<FLeeStateTreeTask_CombatWait>();
+		EditorData->AddPropertyBinding(Eval, TEXT("PatrolWaitSeconds"), WaitTask, TEXT("MinSeconds"));
+		EditorData->AddPropertyBinding(Eval, TEXT("PatrolWaitSeconds"), WaitTask, TEXT("MaxSeconds"));
+		PatrolWait.AddTransition(EStateTreeTransitionTrigger::OnStateCompleted, EStateTreeTransitionType::GotoState, &PatrolMove);
+	}
+
+	// --- 컴파일 + 저장 ---
+	FStateTreeCompilerLog Log;
+	if (!UStateTreeEditingSubsystem::CompileStateTree(StateTree, Log))
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] BuildSharedEnemyCombatTree: 컴파일 실패: %s"), *AssetName);
+		return nullptr;
+	}
+
+	FAssetRegistryModule::AssetCreated(StateTree);
+	Package->MarkPackageDirty();
+	const FString FileName = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	if (!UPackage::SavePackage(Package, StateTree, *FileName, SaveArgs))
+	{
+		UE_LOG(LogTemp, Error, TEXT("[LeeAuthoring] BuildSharedEnemyCombatTree: 저장 실패: %s"), *FileName);
+		return nullptr;
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[LeeAuthoring] 공용 전투 트리 생성 완료: %s"), *PackageName);
+	return StateTree;
+}
+#pragma endregion
+
 #else // WITH_EDITOR
+
+bool ULeeStateTreeAuthoringLibrary::AddHitReactState(UStateTree*, FName, FName)
+{
+	return false;
+}
+
+bool ULeeStateTreeAuthoringLibrary::AddBossDodgeState(UStateTree*, FName)
+{
+	return false;
+}
+
+UEnvQuery* ULeeStateTreeAuthoringLibrary::BuildRangedPositionQuery(const FString&, const FString&, ELeeRangedQueryKind,
+	TSubclassOf<UEnvQueryContext>, float, float, float)
+{
+	return nullptr;
+}
+
+UStateTree* ULeeStateTreeAuthoringLibrary::BuildSharedEnemyCombatTree(const FString&, const FString&, TSubclassOf<UStateTreeTaskBlueprintBase>)
+{
+	return nullptr;
+}
 
 bool ULeeStateTreeAuthoringLibrary::AddIdlePatrol(UStateTree*, TSubclassOf<UStateTreeTaskBlueprintBase>, FName, float)
 {

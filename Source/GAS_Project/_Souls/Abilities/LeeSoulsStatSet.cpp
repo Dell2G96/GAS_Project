@@ -115,6 +115,9 @@ bool ULeeSoulsStatSet::PreGameplayEffectExecute(FGameplayEffectModCallbackData& 
 		if (Data.Target.HasMatchingGameplayTag(MyTags::Souls::Status_Invincible)
 			&& !ULeeExecCalc_Damage::ShouldPierceDodgeInvincibility(Data.EffectSpec.GetDynamicAssetTags(), Data.Target))
 		{
+			// [임시 진단 26.12.02] 암살 후 생존 버그 추적 — 무적이 피해를 막은 경우 (원인 확인 후 삭제)
+			UE_LOG(LogTemp, Warning, TEXT("[FinisherDiag] 무적이 HP 감소 차단 %s 피해=%.1f GE=%s"),
+				*GetNameSafe(Data.Target.GetAvatarActor()), Data.EvaluatedData.Magnitude, *GetNameSafe(Data.EffectSpec.Def));
 			return false;
 		}
 	}

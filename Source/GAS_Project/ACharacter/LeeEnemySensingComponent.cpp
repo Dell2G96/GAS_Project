@@ -9,6 +9,7 @@
 #include "TimerManager.h"
 #include "GAS_Project/MyTags.h"
 #include "GAS_Project/LeeLogChannels.h"
+#include "GAS_Project/AAI/LeeEnemyCombatData.h"
 
 // 기억 중인 플레이어를 시야 판정에서 놓칠 때마다 실패 사유를 로그로 남기는 진단 스위치 (0 = 끔, 1 = 켬)
 static TAutoConsoleVariable<int32> CVarLeeDebugSensing(
@@ -56,8 +57,18 @@ void ULeeEnemySensingComponent::SenseTick()
 	UAbilitySystemComponent* ASC = GetOwnerASC();
 	if (!ASC)
 	{
-		
+
 		return;
+	}
+
+	// 26.12.03 추가 - 처음 한 번: 몹별 전투 데이터의 시야 값을 적용한다 (컴포넌트가 빙의보다 늦게 붙어도 적용되게 여기서 한다)
+	if (!bCombatDataSightApplied)
+	{
+		if (const ULeeEnemyCombatData* CombatData = ULeeEnemyCombatData::FindForActor(GetOwner()))
+		{
+			ApplySightOverrides(CombatData->SightRadius, CombatData->LoseSightRadius, CombatData->LoseSightDelay);
+			bCombatDataSightApplied = true;
+		}
 	}
 
 	// 피니셔 당하는 중이거나 사망 시 인식 상태를 건드리지 않는다
@@ -250,6 +261,24 @@ bool ULeeEnemySensingComponent::HasLineOfSight(const APawn* PlayerPawn, FString*
 
 	// 폰만 계속 맞은 경우 — 벽·지형은 없었으므로 보인 것으로 본다
 	return true;
+}
+
+// 26.12.03 추가 - [서버] 몹별 시야 거리·기억 시간 덮어쓰기 (0 이하 값은 기존 값 유지). 전투 유지 거리는 발견 거리보다 작아지지 않게 한다
+void ULeeEnemySensingComponent::ApplySightOverrides(float InSightRadius, float InCombatLoseSightRadius, float InLoseSightDelay)
+{
+	if (InSightRadius > 0.0f)
+	{
+		SightRadius = InSightRadius;
+	}
+	if (InCombatLoseSightRadius > 0.0f)
+	{
+		CombatLoseSightRadius = InCombatLoseSightRadius;
+	}
+	CombatLoseSightRadius = FMath::Max(CombatLoseSightRadius, SightRadius);
+	if (InLoseSightDelay > 0.0f)
+	{
+		LoseSightDelay = InLoseSightDelay;
+	}
 }
 
 // [서버] 공격당하면 시야와 관계없이 공격자를 인지 목록·기억에 넣고 미인식 상태를 해제한다

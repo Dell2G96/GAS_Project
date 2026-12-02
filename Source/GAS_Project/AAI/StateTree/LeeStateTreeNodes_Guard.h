@@ -76,6 +76,14 @@ struct FLeeShieldGuardInstanceData : public FLeeMaintainGuardInstanceData
 	/** 평가기 bShouldRefreshPerfect — 참인 틱에 퍼펙트 판정 시간을 다시 연다 */
 	UPROPERTY(EditAnywhere, Category = "Input")
 	bool bShouldRefreshPerfect = false;
+
+	/** 26.12.02 추가 - 상태에 들어올 때 이 확률로 가드를 든다 (0이면 아무것도 하지 않음 — 가드가 없는 적용). 평가기 출력에 바인딩한다 */
+	UPROPERTY(EditAnywhere, Category = "Parameter", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float KeepChance = 1.f;
+
+	/** 26.12.02 추가 - 이번 진입에서 가드를 들기로 했는가 */
+	UPROPERTY()
+	bool bKeepGuard = false;
 };
 
 /**

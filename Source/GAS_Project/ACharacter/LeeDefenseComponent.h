@@ -77,7 +77,21 @@ public:
 	/** [디버그] 가드 판정 삼각형 시각화용 틱 — bDrawGuardArcDebug가 true일 때만 활성 */
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
+	/**
+	 * 26.12.03 추가 - [서버] 투사체 퍼펙트 가드의 패링 쪽(1 = 오른쪽, -1 = 왼쪽)을 고른다.
+	 * 직전 투사체 패링이 ProjectileParryChainWindow 안이면 반대쪽(좌우 번갈아), 아니면 들어온 쪽(IncomingSide)
+	 */
+	float PickProjectileParrySide(float IncomingSide);
+
 private:
+	/** 26.12.03 추가 - 이 시간(초) 안에 투사체를 다시 퍼펙트 가드하면 패링 방향을 좌우 번갈아 바꾼다 (연사·화살비 대응) */
+	UPROPERTY(EditDefaultsOnly, Category = "Lee|Defense|Projectile", meta = (ClampMin = "0.0"))
+	float ProjectileParryChainWindow = 1.5f;
+
+	/** 26.12.03 추가 - 직전 투사체 패링 시각·쪽 */
+	float LastProjectileParryTime = -100.0f;
+	float LastProjectileParrySide = 0.0f;
+
 	/** [디버그] 가드 상태일 때 Player를 꼭짓점으로 하는 전방 삼각형(GuardValidAngleDeg)을 월드에 그린다 */
 	void DrawGuardArcDebug() const;
 

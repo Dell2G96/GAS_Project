@@ -354,7 +354,6 @@ void ULeeTargetSelectionComponent::GatherCandidates(TArray<APawn*>& OutCandidate
 	const ULeeEnemySensingComponent* SensingComp = EnemyPawn ? ULeeEnemySensingComponent::FindEnemySensingComponent(EnemyPawn) : nullptr;
 	if (!SensingComp)
 	{
-		
 		return;
 	}
 
@@ -363,15 +362,9 @@ void ULeeTargetSelectionComponent::GatherCandidates(TArray<APawn*>& OutCandidate
 
 	for (APawn* Candidate : Perceived)
 	{
-		const bool bValid = IsValidCandidate(Candidate);
-		const bool bTeamOk = PassesTeamFilter(Candidate);
-		if (bValid && bTeamOk)
+		if (IsValidCandidate(Candidate) && PassesTeamFilter(Candidate))
 		{
 			OutCandidates.Add(Candidate);
-		}
-		else
-		{
-
 		}
 	}
 
@@ -464,14 +457,12 @@ void ULeeTargetSelectionComponent::UpdateTargetSelection()
 	const AActor* Owner = GetOwner();
 	if (!Owner || !Owner->HasAuthority() || bIsDead)
 	{
-		
 		return;
 	}
 
 	APawn* EnemyPawn = GetControlledEnemyPawn();
 	if (!EnemyPawn)
 	{
-	 
 		return;
 	}
 

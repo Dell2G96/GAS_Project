@@ -33,6 +33,9 @@ public:
 
 	virtual void OnUnPossess() override;
 
+	/** 26.12.03 추가 - 빙의 직후 CombatData의 시야 거리를 AIPerception에 적용한다 */
+	virtual void OnPossess(APawn* InPawn) override;
+
 	// 26.10.30 사용 안함 - 레거시 봇 스포너(BotIdentifier → EnemyPawnClasses/PlayerStart 태그) 방식. EnemyPawnData + HomeSpawnPoint로 교체됨
 	// UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category=BotIdentifier)
 	// int32 BotIdentifier;
@@ -54,6 +57,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Lee|Enemy")
 	FText EnemyDisplayName;
 
+	// 26.12.02 추가 - 이 몹의 전투 데이터 (거리·이동·대기·방어 확률·공격 목록). 공용 StateTree가 평가기를 통해 읽는다
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Lee|Enemy")
+	TObjectPtr<const class ULeeEnemyCombatData> CombatData;
+
 private:
 	UFUNCTION()
 	void OnPlayerStateChangedTeam(UObject* TeamAgent, int32 OldTeam, int32 NewTeam);
@@ -63,6 +70,9 @@ protected:
 
 private:
 	void BroadcastOnPlayerStateChanged();
+
+	/** 26.12.03 추가 - CombatData에 시야 거리가 있으면 AIPerception 시야 설정(감지·놓침 거리)을 덮어쓴다 */
+	void ApplyCombatDataSight();
 
 protected:
 	// AController Interface

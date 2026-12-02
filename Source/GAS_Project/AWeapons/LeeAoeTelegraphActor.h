@@ -85,6 +85,14 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Lee|Aoe", meta = (ClampMin = "1.0"))
 	float ExplosionEffectBaseRadius = 100.0f;
 
+	/** 26.12.02 추가 - 폭발 이펙트를 중심 말고 원 둘레에 몇 개 더 낼지 (이펙트가 반경보다 작을 때 범위를 채운다). 0이면 중심 하나만 */
+	UPROPERTY(EditDefaultsOnly, Category = "Lee|Aoe", meta = (ClampMin = "0"))
+	int32 ExplosionEffectRingCount = 0;
+
+	/** 26.12.02 추가 - 둘레 이펙트를 놓을 거리 = Radius × 이 값 */
+	UPROPERTY(EditDefaultsOnly, Category = "Lee|Aoe", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float ExplosionEffectRingRadiusRatio = 0.6f;
+
 	/** 데칼 머티리얼의 채움 정도 파라미터 이름 (0 = 테두리만, 1 = 가득 참) */
 	UPROPERTY(EditDefaultsOnly, Category = "Lee|Aoe")
 	FName ProgressParameterName = TEXT("Progress");
@@ -149,6 +157,10 @@ private:
 	/** 26.11.12 추가 - 이 화면에서 띄운 폭발 이펙트 (EndPlay에서 멈추기 위해 보관) */
 	UPROPERTY()
 	TObjectPtr<UNiagaraComponent> ExplosionComponent;
+
+	/** 26.12.02 추가 - 원 둘레에 더 띄운 폭발 이펙트들 (EndPlay에서 함께 멈춘다) */
+	UPROPERTY()
+	TArray<TObjectPtr<UNiagaraComponent>> RingExplosionComponents;
 
 	/** 예고가 시작된 뒤 지난 시간 (각 화면이 자기 시계로 센다) */
 	float ElapsedTime = 0.0f;

@@ -83,9 +83,15 @@ FLeeStateTreeTask_ShieldGuard::FLeeStateTreeTask_ShieldGuard()
 }
 
 // 가드를 올린다. 스태미나 부족 등으로 실패해도 Tick에서 다시 시도하므로 Running을 유지한다
+// 26.12.02 수정 - KeepChance로 이번에 가드를 들지 정한다 (들지 않으면 아무것도 하지 않고 Running만 유지)
 EStateTreeRunStatus FLeeStateTreeTask_ShieldGuard::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
 {
-	FLeeStateTreeTask_MaintainGuard::EnterState(Context, Transition);
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	Data.bKeepGuard = Data.KeepChance > 0.f && FMath::FRand() < Data.KeepChance;
+	if (Data.bKeepGuard)
+	{
+		FLeeStateTreeTask_MaintainGuard::EnterState(Context, Transition);
+	}
 	return EStateTreeRunStatus::Running;
 }
 
@@ -94,7 +100,7 @@ EStateTreeRunStatus FLeeStateTreeTask_ShieldGuard::Tick(FStateTreeExecutionConte
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	UAbilitySystemComponent* ASC = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Data.Actor);
-	if (!ASC)
+	if (!ASC || !Data.bKeepGuard)
 	{
 		return EStateTreeRunStatus::Running;
 	}

@@ -11,6 +11,7 @@
 #include "Engine/OverlapResult.h"
 #include "GameFramework/Character.h"
 #include "GAS_Project/MyTags.h"
+#include "GAS_Project/LeeLogChannels.h"
 #include "GAS_Project/ACamera/LeeCameraMode.h"
 #include "GAS_Project/ACharacter/LeeHeroComponent.h"
 #include "GAS_Project/ACharacter/LeeHealthComponent.h"
@@ -79,6 +80,17 @@ void ULeeGameplayAbility_Finisher::ActivateAbility(
 		return;
 	}
 	CurrentTarget = Target;
+
+	// [임시 진단 26.12.02] 암살 후 생존 버그 추적 — 원인 확인 후 [FinisherDiag] 로그 전부 삭제
+	{
+		const ULeeHealthComponent* TargetHealth = ULeeHealthComponent::FindHealthComponent(Target);
+		const UAbilitySystemComponent* DiagASC = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Target);
+		UE_LOG(LogLee, Warning, TEXT("[FinisherDiag] 시작 %s → %s 종류=%s HP=%.1f Tags=%s"),
+			*GetNameSafe(Avatar), *GetNameSafe(Target),
+			(CurrentType == ELeeFinisherType::Execution) ? TEXT("처형") : TEXT("암살"),
+			TargetHealth ? TargetHealth->GetHealth() : -1.f,
+			DiagASC ? *DiagASC->GetOwnedGameplayTags().ToStringSimple() : TEXT("<ASC 없음>"));
+	}
 
 	// 2. 무기별 FinisherData 조회 (분기 지점 ② — AnimSet 선택)
 	const ULeeMeleeWeaponInstance* Weapon = Cast<ULeeMeleeWeaponInstance>(GetAssociatedEquipment());
@@ -247,6 +259,14 @@ void ULeeGameplayAbility_Finisher::EndAbility(
 	// 정상 종료·취소·인터럽트·사망에 의한 강제 취소 — 모든 경로가 여기를 거친다 (무적 해제 보장 지점)
 	UAbilitySystemComponent* ASC = ActorInfo ? ActorInfo->AbilitySystemComponent.Get() : nullptr;
 
+	// [임시 진단 26.12.02] 종료 경로와 대상 HP
+	if (const AActor* DiagTarget = CurrentTarget.Get())
+	{
+		const ULeeHealthComponent* DiagHealth = ULeeHealthComponent::FindHealthComponent(DiagTarget);
+		UE_LOG(LogLee, Warning, TEXT("[FinisherDiag] 종료 대상=%s 취소=%d 대상HP=%.1f"),
+			*GetNameSafe(DiagTarget), bWasCancelled ? 1 : 0, DiagHealth ? DiagHealth->GetHealth() : -1.f);
+	}
+
 	if (ASC && InvincibleHandle.IsValid())
 	{
 		ASC->RemoveActiveGameplayEffect(InvincibleHandle);
@@ -409,6 +429,8 @@ AActor* ULeeGameplayAbility_Finisher::FindFinisherTarget(
 void ULeeGameplayAbility_Finisher::OnDamageEventReceived(FGameplayEventData Payload)
 {
 	AActor* Target = CurrentTarget.Get();
+	// [임시 진단 26.12.02] 피해 이벤트 수신 여부
+	UE_LOG(LogLee, Warning, TEXT("[FinisherDiag] 피해 이벤트 수신 대상=%s 배율=%.2f"), *GetNameSafe(Target), Payload.EventMagnitude);
 	if (!Target)
 	{
 		return;
@@ -450,7 +472,21 @@ void ULeeGameplayAbility_Finisher::OnDamageEventReceived(FGameplayEventData Payl
 		}
 
 		SpecHandle.Data->SetSetByCallerMagnitude(MyTags::Souls::SetByCaller_Damage, -HitDamage);
+
+		// [임시 진단 26.12.02] 피해 적용 전후 HP와 무적 여부
+		const ULeeHealthComponent* DiagHealth = ULeeHealthComponent::FindHealthComponent(Target);
+		const float HealthBefore = DiagHealth ? DiagHealth->GetHealth() : -1.f;
+		const bool bInvincible = TargetASC->HasMatchingGameplayTag(MyTags::Souls::Status_Invincible);
+
 		TargetASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
+
+		UE_LOG(LogLee, Warning, TEXT("[FinisherDiag] 피해 적용 %s 피해=%.1f HP %.1f → %.1f 무적=%d 살아남는적=%d"),
+			*GetNameSafe(Target), HitDamage, HealthBefore, DiagHealth ? DiagHealth->GetHealth() : -1.f,
+			bInvincible ? 1 : 0, (VictimData && VictimData->bSurvivesFinisher) ? 1 : 0);
+	}
+	else
+	{
+		UE_LOG(LogLee, Warning, TEXT("[FinisherDiag] 피해 Spec 생성 실패 %s"), *GetNameSafe(Target));
 	}
 }
 

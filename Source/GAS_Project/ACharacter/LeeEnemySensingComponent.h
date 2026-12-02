@@ -46,6 +46,18 @@ public:
 	/** [서버] 공격당했을 때 호출 — 시야와 관계없이 공격자를 즉시 인지한 것으로 기록한다 (미인식 상태도 해제) */
 	void NotifyAttackedBy(APawn* Attacker);
 
+	/**
+	 * 26.12.03 추가 - [서버] 몹별 시야 덮어쓰기 (AI 컨트롤러가 전투 데이터 값으로 호출). 0 이하 값은 바꾸지 않는다.
+	 * @param InSightRadius 처음 발견 거리, @param InCombatLoseSightRadius 전투 중 유지 거리, @param InLoseSightDelay 가려진 타깃 기억 시간
+	 */
+	void ApplySightOverrides(float InSightRadius, float InCombatLoseSightRadius, float InLoseSightDelay);
+
+private:
+	/** 26.12.03 추가 - 전투 데이터 시야 값을 이미 적용했는가 (첫 감지 때 한 번) */
+	bool bCombatDataSightApplied = false;
+
+public:
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

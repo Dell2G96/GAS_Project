@@ -10,6 +10,7 @@
 
 class UStateTree;
 class UEnvQuery;
+class UEnvQueryContext;
 class UStateTreeTaskBlueprintBase;
 
 /** 26.11.08 추가 - Enemy가 플레이어 공격을 막는 방식 (트리 자동 생성 시 선택) */
@@ -24,6 +25,18 @@ enum class ELeeEnemyGuardStyle : uint8
 	ShieldFocused,
 	/** 마법 Enemy: 가드 대신 마법 쉴드 (퍼펙트 없음) */
 	MagicShield,
+};
+
+/** 26.12.03 추가 - 원거리 AI 위치 EQS 종류 (BuildRangedPositionQuery) */
+UENUM(BlueprintType)
+enum class ELeeRangedQueryKind : uint8
+{
+	/** 내 주변에서 타깃 눈에 안 보이는 지점 (엄폐) */
+	Cover,
+	/** 내 주변 가까운 곳에서 타깃이 보이는 지점 (숨었다가 엿보고 쏘기) */
+	Peek,
+	/** 내 주변에서 타깃이 보이는 지점 (시야가 막혔을 때 조금 옮기기) */
+	NearReposition,
 };
 
 /**
@@ -304,5 +317,51 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Lee|AI|Authoring", meta = (DevelopmentOnly))
 	static int32 UseOpenSpotApproach(UStateTree* StateTree, UEnvQuery* ApproachQuery, float RequeryInterval = 0.5f);
+#pragma endregion
+
+#pragma region 26.12.01 추가 - HitReact 상태 (가드·패링 / 회피·퍼펙트 회피)
+	/**
+	 * 기존 트리의 반응 가드 상태(GuardStateName: "Reactive Guard" 또는 "Magic Shield")를
+	 * Root/HitReact 아래로 옮기고, 형제로 Dodge(회피·퍼펙트 회피) 상태를 추가한 뒤 컴파일·저장한다.
+	 * - 가드 상태로 가던 전이는 HitReact로 바꾸고, Close 아래 행동 상태마다 "회피 감지 → HitReact" 전이를 더한다.
+	 * - 퍼펙트 회피 반격용 Counter 상태가 없으면 CounterAttackTagName 어빌리티로 만든다.
+	 * 이미 HitReact가 있으면 아무것도 하지 않는다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Lee|AI|Authoring", meta = (DevelopmentOnly))
+	static bool AddHitReactState(UStateTree* StateTree, FName GuardStateName, FName CounterAttackTagName);
+
+	/**
+	 * 26.12.02 추가 - 보스 트리(Close 상태 없이 Root 아래에 상태가 나열된 구조)에 "Reactive Dodge" 상태를 가드 상태 바로 뒤에 넣고 컴파일·저장한다.
+	 * - 진입: 근접 거리 + 회피 감지(bShouldDodgeNow) → 회피 어빌리티(Ability_Dodge) 실행
+	 * - 가드 상태로 가는 전이가 있는 상태마다 "회피 감지 → Reactive Dodge" 전이를 더한다
+	 * - 퍼펙트 회피(CounterWindow)면 바로 Counter 상태로 간다
+	 * 이미 Reactive Dodge가 있으면 아무것도 하지 않는다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Lee|AI|Authoring", meta = (DevelopmentOnly))
+	static bool AddBossDodgeState(UStateTree* StateTree, FName GuardStateName);
+#pragma endregion
+
+#pragma region 26.12.02 추가 - 일반 적 공용 전투 트리
+	/**
+	 * 일반 적이 함께 쓰는 공용 전투 StateTree를 새 버전으로 만든다 (기존 에셋은 덮어쓰지 않는다).
+	 * 트리에는 숫자가 없고, 모든 값은 컨트롤러의 CombatData(ULeeEnemyCombatData)를 평가기가 옮긴 출력에 바인딩한다.
+	 * 구조: Root → Combat(React / Attack / Maneuver / Recover) + Idle(순찰)
+	 * @param PatrolTaskClass 순찰 지점을 구하는 BP 태스크 (STT_GetNextPatrolLocation). 비우면 순찰 없이 제자리 대기
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Lee|AI|Authoring", meta = (DevelopmentOnly))
+	static UStateTree* BuildSharedEnemyCombatTree(const FString& PackagePath, const FString& BaseAssetName, TSubclassOf<UStateTreeTaskBlueprintBase> PatrolTaskClass);
+#pragma endregion
+
+#pragma region 26.12.03 추가 - 원거리 AI 위치 EQS
+	/**
+	 * 원거리 AI가 쓰는 위치 EQS를 새로 만들어 저장한다 (같은 이름이 있으면 만들지 않고 그 에셋을 돌려준다).
+	 * 생성기: 내 주변 도넛(InnerRadius~OuterRadius). 필터: 경로 있음, 타깃까지 시야(Kind에 따라 막힘/트임),
+	 * 타깃과 최소 거리, 다른 적과 150cm 이상. 점수: 나에게서 가까울수록 높음.
+	 * @param TargetContext 공격 대상 컨텍스트 (EQS_Context_AttackTarget)
+	 * 주의: 에디터 그래프 없이 만든 에셋이라 EQS 에디터에서 열어 저장하지 않는다 (값은 이 함수로 다시 만든다)
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Lee|AI|Authoring", meta = (DevelopmentOnly))
+	static UEnvQuery* BuildRangedPositionQuery(const FString& PackagePath, const FString& AssetName, ELeeRangedQueryKind Kind,
+		TSubclassOf<UEnvQueryContext> TargetContext, float InnerRadius, float OuterRadius, float MinTargetDistance);
 #pragma endregion
 };

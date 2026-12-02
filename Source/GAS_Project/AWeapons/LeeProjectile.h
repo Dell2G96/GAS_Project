@@ -49,11 +49,58 @@ protected:
 	void OnProjectileHit(UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp,
 		FVector NormalImpulse, const FHitResult& Hit);
 
+	// --- 26.12.02 추가 - 퍼펙트 가드 반사 ---
+	/** 퍼펙트 가드되면 사라지지 않고 방어자 쪽 투사체가 되어 쏜 적에게 되돌아간다 */
+	UPROPERTY(EditDefaultsOnly, Category = "Lee|Projectile|Reflect")
+	bool bReflectOnPerfectGuard = true;
+
+	/** 반사된 투사체의 피해 = 원래 피해 × 이 값 */
+	UPROPERTY(EditDefaultsOnly, Category = "Lee|Projectile|Reflect", meta = (ClampMin = "0.0"))
+	float ReflectDamageScale = 0.5f;
+
+	/** 26.12.03 수정 - 반사 비행 평균 속도(cm/s). 비행 시간 = 거리 ÷ 이 값 (0.3~1.5초로 제한) */
+	UPROPERTY(EditDefaultsOnly, Category = "Lee|Projectile|Reflect", meta = (ClampMin = "100.0"))
+	float ReflectFlightSpeed = 2500.0f;
+
+	/** 26.12.03 추가 - 곡선이 패링한 쪽으로 휘는 정도(cm) */
+	UPROPERTY(EditDefaultsOnly, Category = "Lee|Projectile|Reflect", meta = (ClampMin = "0.0"))
+	float ReflectCurveSide = 250.0f;
+
+	/** 26.12.03 추가 - 곡선이 위로 휘는 정도(cm) */
+	UPROPERTY(EditDefaultsOnly, Category = "Lee|Projectile|Reflect", meta = (ClampMin = "0.0"))
+	float ReflectCurveUp = 120.0f;
+
+	/** 반사된 뒤 투사체가 남아 있는 시간(초) — 쏜 적이 사라졌을 때 끝없이 날지 않게 */
+	UPROPERTY(EditDefaultsOnly, Category = "Lee|Projectile|Reflect", meta = (ClampMin = "0.1"))
+	float ReflectLifeSpan = 4.0f;
+
+	/** 26.12.03 추가 - 반사 중에만 켜지는 틱: 곡선을 따라 쏜 적에게 이동한다 */
+	virtual void Tick(float DeltaSeconds) override;
+
 private:
+	/** 26.12.02 추가 - [서버] 퍼펙트 가드 반사 시작: 데미지 출처를 방어자로 바꾸고 곡선 비행을 시작한다 */
+	void StartReflect(AActor* Defender, UAbilitySystemComponent* DefenderASC, float SideSign);
+
+	/** 26.12.03 추가 - 반사 곡선의 도착점 (쏜 적의 현재 위치, 매 틱 다시 읽어 움직여도 따라간다) */
+	FVector GetReflectTargetLocation() const;
+
+	/** 26.12.03 추가 - [서버] 같은 편에 닿으면 그 액터를 무시하고 같은 속도로 계속 날아간다 */
+	void PassThroughAlly(AActor* Ally);
+
 	FGameplayEffectSpecHandle DamageSpec;
 
 	FLeeKnockbackParams Knockback;
 
 	UPROPERTY()
 	TObjectPtr<AActor> InstigatorActorRef;
+
+	/** 26.12.02 추가 - 이미 한 번 반사됐는가 (반사된 투사체는 다시 반사하지 않는다) */
+	bool bReflected = false;
+
+	/** 26.12.03 수정 - 반사 곡선: 돌아갈 대상, 시작점, 휘는 쪽(옆 방향 벡터), 경과·총 비행 시간 */
+	TWeakObjectPtr<AActor> ReflectTarget;
+	FVector ReflectStart = FVector::ZeroVector;
+	FVector ReflectSideDir = FVector::ZeroVector;
+	float ReflectElapsed = 0.0f;
+	float ReflectDuration = 1.0f;
 };
