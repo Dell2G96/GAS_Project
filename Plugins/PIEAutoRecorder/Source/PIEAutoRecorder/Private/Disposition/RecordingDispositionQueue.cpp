@@ -396,7 +396,8 @@ FString FRecordingDispositionQueue::BuildDefaultFileName(const FRecordingDisposi
 	const FDateTime Now = FDateTime::Now();
 
 	Format = Format.Replace(TEXT("{level}"), *Item.LevelName);
-	Format = Format.Replace(TEXT("{date}"), *Now.ToString(TEXT("%y%m%d")));
+	// {date}는 YY.MM.DD 형식 (예: 26.12.09)
+	Format = Format.Replace(TEXT("{date}"), *Now.ToString(TEXT("%y.%m.%d")));
 	Format = Format.Replace(TEXT("{time}"), *Now.ToString(TEXT("%H%M%S")));
 	Format = Format.Replace(TEXT("{id}"), *Item.SessionId.ToString(EGuidFormats::Digits).Left(8));
 

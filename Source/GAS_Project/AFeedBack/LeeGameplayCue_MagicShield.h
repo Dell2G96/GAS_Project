@@ -11,6 +11,8 @@ class UStaticMeshComponent;
 class UDecalComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
+class UNiagaraSystem;
+class UNiagaraComponent;
 
 /** 26.11.11 추가 - 진행 중인 피격 파동 하나 (팩 BP_Hit 대체) */
 USTRUCT()
@@ -173,7 +175,14 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Shield|HitRipple", meta = (ClampMin = "1", ClampMax = "8"))
 	int32 MaxHitRipples = 3;
 
+	/** 26.12.09 추가 - 쉴드가 켜진 동안 쉴드 중심에 붙여 재생하는 나이아가라 (예: 핏방울 NS_ShieldBloodVeil). 비우면 안 만든다 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Shield|Ambient")
+	TObjectPtr<UNiagaraSystem> AmbientEffect;
+
 private:
+	/** 26.12.09 추가 - 상시 이펙트의 새 입자 생성을 멈춘다 (이미 나온 입자는 끝까지 재생) */
+	void StopAmbientEffect();
+
 	/** 번쩍임을 끈다 */
 	void EndHitFlash();
 
@@ -226,6 +235,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> DecalMID;
+
+	/** 26.12.09 추가 - 상시 이펙트 (AmbientEffect) */
+	UPROPERTY(Transient)
+	TObjectPtr<UNiagaraComponent> AmbientEffectComponent;
 
 	/** 26.11.11 추가 - 진행 중인 피격 파동들 */
 	UPROPERTY(Transient)

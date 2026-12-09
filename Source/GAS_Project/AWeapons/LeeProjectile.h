@@ -32,8 +32,20 @@ public:
 	/** GA가 발사 직전에 호출 — 명중 시 넉백 값(비행 방향 기준 오프셋/시간/가드 배율)을 주입한다 */
 	void InitKnockback(const FLeeKnockbackParams& InKnockback);
 
+	/** 26.12.09 추가 - [서버] 그 자리에 멈춰 떠 있게 한다 (띄웠다가 발사 패턴). Launch 전까지 날아가지 않는다 */
+	void StartHold();
+
+	/** 26.12.09 추가 - [서버] 멈춰 있던 투사체를 Direction 방향으로 날린다 */
+	void Launch(const FVector& Direction);
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
 protected:
 	virtual void BeginPlay() override;
+
+	/** 26.12.09 추가 - 떠 있는 최대 시간(초). 발사 GA가 비정상 종료돼도 이 시간이 지나면 사라진다 */
+	UPROPERTY(EditDefaultsOnly, Category = "Lee|Projectile|Hold", meta = (ClampMin = "0.1"))
+	float HoldLifeSpan = 10.0f;
 
 	UPROPERTY(VisibleAnywhere, Category = "Lee|Projectile")
 	TObjectPtr<USphereComponent> CollisionComponent;
@@ -96,6 +108,20 @@ private:
 
 	/** 26.12.02 추가 - 이미 한 번 반사됐는가 (반사된 투사체는 다시 반사하지 않는다) */
 	bool bReflected = false;
+
+	/** 26.12.09 추가 - 떠 있는 중인가. 클라이언트도 같은 상태(멈춤/비행)를 맞추도록 리플리케이트한다 */
+	UPROPERTY(ReplicatedUsing = OnRep_Holding)
+	bool bHolding = false;
+
+	/** 26.12.09 추가 - Launch 방향. bHolding과 함께 리플리케이트되어 클라이언트가 같은 방향으로 날린다 */
+	UPROPERTY(Replicated)
+	FVector_NetQuantizeNormal LaunchDirection = FVector::ForwardVector;
+
+	UFUNCTION()
+	void OnRep_Holding();
+
+	/** 26.12.09 추가 - bHolding에 맞춰 이동을 멈추거나 LaunchDirection으로 날린다 (서버·클라이언트 공용) */
+	void ApplyHoldState();
 
 	/** 26.12.03 수정 - 반사 곡선: 돌아갈 대상, 시작점, 휘는 쪽(옆 방향 벡터), 경과·총 비행 시간 */
 	TWeakObjectPtr<AActor> ReflectTarget;

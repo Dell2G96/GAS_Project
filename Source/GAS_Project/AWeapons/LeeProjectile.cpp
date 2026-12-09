@@ -13,6 +13,7 @@
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "GAS_Project/MyTags.h"
 #include "GAS_Project/ATeam/LeeTeamSubsystem.h"
+#include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
 
 ALeeProjectile::ALeeProjectile()
@@ -74,6 +75,59 @@ void ALeeProjectile::InitProjectile(const FGameplayEffectSpecHandle& InDamageSpe
 void ALeeProjectile::InitKnockback(const FLeeKnockbackParams& InKnockback)
 {
 	Knockback = InKnockback;
+}
+
+// 26.12.09 추가 - 떠 있는 상태·발사 방향을 클라이언트에 복제한다
+void ALeeProjectile::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ALeeProjectile, bHolding);
+	DOREPLIFETIME(ALeeProjectile, LaunchDirection);
+}
+
+// 26.12.09 추가 - [서버] 그 자리에 멈춘다. 떠 있는 동안은 HoldLifeSpan까지만 남는다
+void ALeeProjectile::StartHold()
+{
+	bHolding = true;
+	ApplyHoldState();
+	SetLifeSpan(HoldLifeSpan);
+}
+
+// 26.12.09 추가 - [서버] Direction 방향으로 날리고, 수명을 원래 비행 수명(InitialLifeSpan)으로 되돌린다
+void ALeeProjectile::Launch(const FVector& Direction)
+{
+	LaunchDirection = Direction.GetSafeNormal();
+	bHolding = false;
+	ApplyHoldState();
+	SetLifeSpan(InitialLifeSpan);
+}
+
+// 26.12.09 추가 - 클라이언트: 서버의 떠 있음/발사 상태를 따라간다
+void ALeeProjectile::OnRep_Holding()
+{
+	ApplyHoldState();
+}
+
+// 26.12.09 추가 - 떠 있으면 멈추고, 아니면 LaunchDirection으로 기본 속도(InitialSpeed)만큼 날린다
+void ALeeProjectile::ApplyHoldState()
+{
+	if (!ProjectileMovement)
+	{
+		return;
+	}
+
+	if (bHolding)
+	{
+		ProjectileMovement->StopMovementImmediately();
+		return;
+	}
+
+	const FVector Direction = LaunchDirection;
+	SetActorRotation(Direction.Rotation());
+	ProjectileMovement->SetUpdatedComponent(CollisionComponent);
+	ProjectileMovement->Velocity = Direction * ProjectileMovement->InitialSpeed;
+	ProjectileMovement->SetComponentTickEnabled(true);
+	ProjectileMovement->UpdateComponentVelocity();
 }
 
 // 서버 권위에서만 피해 판정 — 클라이언트는 리플리케이트된 이동만 본다

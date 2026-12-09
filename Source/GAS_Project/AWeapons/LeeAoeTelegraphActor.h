@@ -19,6 +19,7 @@ class USphereComponent;
  * 바닥에 반경 Radius의 원(데칼)을 띄우고 TelegraphTime 동안 안쪽을 채운다(머티리얼 파라미터 Progress 0→1).
  * 시간이 다 되면 모두의 화면에 폭발 이펙트를 내고, 서버는 충돌 구(HitSphere)를 중심에서 Radius까지 키우며
  * 처음 닿은 적에게 한 번씩 데미지 Spec + 바깥 방향 넉백을 준다 (26.11.12 수정 - 이펙트가 퍼지는 모양에 맞춘 판정).
+ * 26.12.09 추가 - TelegraphEffect를 지정하면 예고 시작부터 장판이 끝날 때까지 바닥 나이아가라를 함께 띄운다.
  */
 UCLASS()
 class GAS_PROJECT_API ALeeAoeTelegraphActor : public AActor
@@ -93,6 +94,18 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Lee|Aoe", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float ExplosionEffectRingRadiusRatio = 0.6f;
 
+	/** 26.12.09 추가 - 예고 시작부터 장판이 끝날 때까지 바닥에 띄울 나이아가라 (데칼과 함께 보임). 비우면 없음 */
+	UPROPERTY(EditDefaultsOnly, Category = "Lee|Aoe|Telegraph")
+	TObjectPtr<UNiagaraSystem> TelegraphEffect;
+
+	/** 26.12.09 추가 - 예고 이펙트 크기 = Radius / 이 값 (이펙트의 원래 보이는 반경, cm) */
+	UPROPERTY(EditDefaultsOnly, Category = "Lee|Aoe|Telegraph", meta = (ClampMin = "1.0"))
+	float TelegraphEffectBaseRadius = 100.0f;
+
+	/** 26.12.09 추가 - 예고 이펙트 위치 오프셋(cm) — 바닥에 묻히지 않게 살짝 띄운다 */
+	UPROPERTY(EditDefaultsOnly, Category = "Lee|Aoe|Telegraph")
+	FVector TelegraphEffectOffset = FVector(0.0f, 0.0f, 5.0f);
+
 	/** 데칼 머티리얼의 채움 정도 파라미터 이름 (0 = 테두리만, 1 = 가득 참) */
 	UPROPERTY(EditDefaultsOnly, Category = "Lee|Aoe")
 	FName ProgressParameterName = TEXT("Progress");
@@ -145,6 +158,9 @@ private:
 	UFUNCTION(NetMulticast, Reliable)
 	void Multicast_PlayExplosion();
 
+	/** 26.12.09 추가 - [모두] 예고 이펙트를 멈춘다 (장판이 끝날 때 / 액터가 사라질 때) */
+	void StopTelegraphEffect();
+
 	FGameplayEffectSpecHandle DamageSpec;
 
 	FLeeKnockbackParams Knockback;
@@ -161,6 +177,13 @@ private:
 	/** 26.12.02 추가 - 원 둘레에 더 띄운 폭발 이펙트들 (EndPlay에서 함께 멈춘다) */
 	UPROPERTY()
 	TArray<TObjectPtr<UNiagaraComponent>> RingExplosionComponents;
+
+	/** 26.12.09 추가 - 이 화면에서 띄운 예고 이펙트 (장판 끝·EndPlay에서 멈추기 위해 보관) */
+	UPROPERTY()
+	TObjectPtr<UNiagaraComponent> TelegraphEffectComponent;
+
+	/** 26.12.09 추가 - 폭발 후 ZoneDuration이 지나면 예고 이펙트를 멈추는 타이머 */
+	FTimerHandle TelegraphEffectStopTimer;
 
 	/** 예고가 시작된 뒤 지난 시간 (각 화면이 자기 시계로 센다) */
 	float ElapsedTime = 0.0f;

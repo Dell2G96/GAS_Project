@@ -73,6 +73,14 @@ void ALeeAoeTelegraphActor::BeginPlay()
 		DecalMaterial->SetScalarParameterValue(ProgressParameterName, 0.0f);
 	}
 
+	// 26.12.09 추가 - 예고 이펙트: 예고 시작부터 장판이 끝날 때까지 바닥에 띄운다 (모든 화면, 크기는 폭발 이펙트와 같은 방식)
+	if (TelegraphEffect)
+	{
+		const float Scale = Radius / TelegraphEffectBaseRadius;
+		TelegraphEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, TelegraphEffect,
+			GetActorLocation() + TelegraphEffectOffset, FRotator::ZeroRotator, FVector(Scale));
+	}
+
 	// 26.11.12 추가 - 판정은 서버만 한다
 	if (HasAuthority())
 	{
@@ -98,7 +106,21 @@ void ALeeAoeTelegraphActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	}
 	RingExplosionComponents.Reset();
 
+	// 26.12.09 추가 - 예고 이펙트도 멈춘다 (장판 타이머보다 액터가 먼저 사라지는 경우)
+	GetWorldTimerManager().ClearTimer(TelegraphEffectStopTimer);
+	StopTelegraphEffect();
+
 	Super::EndPlay(EndPlayReason);
+}
+
+// 26.12.09 추가 - [모두] 예고 이펙트의 새 파티클 생성을 멈춘다. 남은 파티클은 자연스럽게 사라진 뒤 자동 삭제
+void ALeeAoeTelegraphActor::StopTelegraphEffect()
+{
+	if (TelegraphEffectComponent)
+	{
+		TelegraphEffectComponent->Deactivate();
+		TelegraphEffectComponent = nullptr;
+	}
 }
 
 // 매 프레임 예고 원을 채우고, 서버는 시간이 다 되면 폭발시킨다. 폭발 뒤에는 충돌 구를 키운다
@@ -310,6 +332,16 @@ void ALeeAoeTelegraphActor::Multicast_PlayExplosion_Implementation()
 {
 	bExploded = true;
 	TelegraphDecal->SetVisibility(false);
+
+	// 26.12.09 추가 - 예고 이펙트는 장판이 끝날 때 끈다 (장판이 없으면 지금). 장판 시간은 모든 화면이 같은 값을 쓴다
+	if (ZoneDuration > 0.0f)
+	{
+		GetWorldTimerManager().SetTimer(TelegraphEffectStopTimer, this, &ThisClass::StopTelegraphEffect, ZoneDuration, false);
+	}
+	else
+	{
+		StopTelegraphEffect();
+	}
 
 	if (ExplosionEffect)
 	{

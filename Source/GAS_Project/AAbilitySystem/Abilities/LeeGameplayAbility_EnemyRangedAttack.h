@@ -12,6 +12,18 @@ class UGameplayEffect;
 class ALeeProjectile;
 
 /**
+ * 26.12.09 추가 - Fire 이벤트를 받았을 때 투사체를 어떻게 쏘는가.
+ * 연사는 따로 두지 않는다 — 단발 + 몽타주에 Fire 노티파이를 여러 개 찍으면 된다
+ */
+UENUM(BlueprintType)
+enum class ELeeRangedFirePattern : uint8
+{
+	Single			UMETA(DisplayName = "단발 (Fire마다 1발, 연사는 Fire 여러 개)"),
+	Fan				UMETA(DisplayName = "부채꼴 (Fire 한 번에 여러 발 동시)"),
+	HoverThenFire	UMETA(DisplayName = "띄웠다가 발사 (첫 Fire 띄움, 다음 Fire마다 1발)")
+};
+
+/**
  * 원거리 공격 1개 엔트리 — 몽타주 + 투사체 + 데미지 + 공격 속성 태그.
  * FLeeMeleeAttackData와 짝을 맞춘 구조체 (근접은 트레이스, 원거리는 투사체 스폰).
  */
@@ -43,6 +55,32 @@ struct FLeeRangedAttackData
 	/** [넉백] 명중 시 넉백 (투사체 비행 방향 기준 X=앞, Y=오른쪽, Z=위). 퍼펙트 가드는 넉백 없음 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lee|Ranged|Knockback")
 	FLeeKnockbackParams Knockback;
+
+	// --- 26.12.09 추가 - 다중 투사체 ---
+
+	/** Fire 이벤트 한 번에 쏘는 방식 (기본: 단발) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lee|Ranged|Pattern")
+	ELeeRangedFirePattern FirePattern = ELeeRangedFirePattern::Single;
+
+	/** 쏘는 발 수 (부채꼴: 동시에 쏘는 수, 띄웠다가 발사: 띄우는 수) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lee|Ranged|Pattern", meta = (ClampMin = "1", EditCondition = "FirePattern != ELeeRangedFirePattern::Single", EditConditionHides))
+	int32 ProjectileCount = 5;
+
+	/** [부채꼴] 양 끝 투사체 사이 각도(도). 가운데가 대상을 향한다 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lee|Ranged|Pattern", meta = (ClampMin = "0.0", ClampMax = "180.0", EditCondition = "FirePattern == ELeeRangedFirePattern::Fan", EditConditionHides))
+	float SpreadAngle = 60.0f;
+
+	/** [띄웠다가 발사] 몽타주가 끝났는데 아직 날리지 않은 투사체가 있으면, 이 간격(초)으로 하나씩 마저 날린다 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lee|Ranged|Pattern", meta = (ClampMin = "0.01", EditCondition = "FirePattern == ELeeRangedFirePattern::HoverThenFire", EditConditionHides))
+	float HoverFallbackInterval = 0.2f;
+
+	/** [띄웠다가 발사] 띄우는 반원의 반지름(cm) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lee|Ranged|Pattern", meta = (ClampMin = "0.0", EditCondition = "FirePattern == ELeeRangedFirePattern::HoverThenFire", EditConditionHides))
+	float HoverRadius = 80.0f;
+
+	/** [띄웠다가 발사] 반원 중심의 높이 — 캐릭터 중심(캡슐 중심)에서 위로(cm) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lee|Ranged|Pattern", meta = (EditCondition = "FirePattern == ELeeRangedFirePattern::HoverThenFire", EditConditionHides))
+	float HoverHeight = 60.0f;
 };
 
 /**
@@ -115,13 +153,47 @@ protected:
 	UFUNCTION()
 	virtual void OnMontageInterrupted();
 
-	/** Fire 이벤트 수신 — 그 시점 타겟 위치로 투사체 1개를 발사한다 */
+	/** Fire 이벤트 수신 — 26.12.09 수정: 공격 데이터의 FirePattern대로 쏜다 (단발·부채꼴·띄웠다가 발사) */
 	UFUNCTION()
 	void OnFireEventReceived(FGameplayEventData Payload);
 
+	/** 26.12.09 추가 - Fire 한 번을 FirePattern에 맞춰 처리한다 (Fire 이벤트·몽타주 없는 즉시 발사 공용) */
+	void HandleFire();
+
+	/** 26.12.09 추가 - 발사 원점 (머즐 소켓, 없으면 액터 위치) */
+	FVector GetMuzzleLocation() const;
+
+	/** 26.12.09 추가 - 데미지 Spec을 만들어 Location·Rotation에 투사체 1개를 스폰한다. 실패하면 nullptr */
+	ALeeProjectile* SpawnProjectile(const FVector& Location, const FRotator& Rotation);
+
+	/** 26.12.09 추가 - [부채꼴] 대상 방향을 가운데로 SpreadAngle 안에 ProjectileCount발을 동시에 쏜다 */
+	void FireFan();
+
+	/** 26.12.09 추가 - [띄웠다가 발사] 어깨 뒤 반원에 ProjectileCount발을 띄운다 */
+	void SpawnHoverProjectiles();
+
+	/** 26.12.09 추가 - [띄웠다가 발사] 떠 있는 투사체 하나를 그 순간 대상 위치로 날린다 (Fire 이벤트·남은 것 마저 날리기 공용) */
+	void LaunchNextHoverProjectile();
+
+	/** 26.12.09 추가 - [띄웠다가 발사] 몽타주가 끝난 뒤 남은 투사체를 간격 두고 날리는 타이머 한 번. 다 날리면 어빌리티를 끝낸다 */
+	void LaunchRemainingHoverTick();
+
+	/** 26.12.09 추가 - 남은 투사체 타이머를 멈추고, 아직 날리지 않은 투사체를 없앤다 */
+	void StopFirePattern();
+
+	/** 26.12.09 추가 - [띄웠다가 발사] 몽타주가 끝난 뒤 남은 것을 날리는 타이머 */
+	FTimerHandle HoverFallbackTimerHandle;
+
+	/** 26.12.09 추가 - [띄웠다가 발사] 이번 공격에서 이미 띄웠는가 (다 날린 뒤 Fire가 더 와도 다시 띄우지 않는다) */
+	bool bHoverSpawned = false;
+
+	/** 26.12.09 추가 - [띄웠다가 발사] 아직 날리지 않은 투사체 (앞에서부터 날린다) */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<ALeeProjectile>> HoveringProjectiles;
+
 	/**
-	 * 실제 발사 처리 (투사체 스폰 + 데미지 Spec 적용). OnFireEventReceived와, 몽타주가 없을 때의
-	 * 즉시 발사 경로가 공유한다.
+	 * 실제 발사 처리 — 그 시점 대상 위치로 투사체 1발 (단발·연사가 사용).
+	 * 26.12.09 수정 - 스폰·데미지 Spec 생성은 SpawnProjectile로 분리했다.
 	 * [임시/테스트용] 2026.10.19 — 프로젝트에 Morgana용 캐스팅 몽타주가 아직 없어서,
 	 * AttackDataList의 Montage가 비어있으면 애니메이션 없이 즉시 발사하도록 허용했다.
 	 * 몽타주가 준비되면 이 분기는 제거하고 항상 Fire 이벤트를 거치도록 되돌려야 한다.

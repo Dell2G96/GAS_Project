@@ -9,6 +9,8 @@
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Character.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "NiagaraComponent.h"
+#include "NiagaraFunctionLibrary.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 #include "GAS_Project/MyTags.h"
@@ -107,6 +109,13 @@ bool ALeeGameplayCue_MagicShield::OnActive_Implementation(AActor* MyTarget, cons
 		DecalComponent->SetDecalMaterial(DecalMID);
 	}
 
+	// 26.12.09 추가 - 상시 이펙트 (핏방울 등) — 쉴드 중심에 붙여 재생, 정리는 DestroyShieldComponents가 한다
+	if (AmbientEffect)
+	{
+		AmbientEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAttached(AmbientEffect, GetRootComponent(), NAME_None,
+			FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::SnapToTarget, false);
+	}
+
 	// 금 없이 시작
 	NumCrackImpacts = 0;
 	NextCrackSlot = 0;
@@ -133,6 +142,7 @@ bool ALeeGameplayCue_MagicShield::OnActive_Implementation(AActor* MyTarget, cons
 bool ALeeGameplayCue_MagicShield::OnRemove_Implementation(AActor* MyTarget, const FGameplayCueParameters& Parameters)
 {
 	GetWorldTimerManager().ClearTimer(HitFlashTimer);
+	StopAmbientEffect();
 
 	if (FadeOutTime > 0.0f && ShieldMeshComponent)
 	{
@@ -233,6 +243,11 @@ void ALeeGameplayCue_MagicShield::DestroyShieldComponents()
 	{
 		DecalComponent->DestroyComponent();
 		DecalComponent = nullptr;
+	}
+	if (AmbientEffectComponent)
+	{
+		AmbientEffectComponent->DestroyComponent();
+		AmbientEffectComponent = nullptr;
 	}
 	ShieldMID = nullptr;
 	OverlayMID = nullptr;
@@ -370,12 +385,22 @@ void ALeeGameplayCue_MagicShield::Shatter(const FVector& PushDirection)
 			Ripple.Mesh->SetVisibility(false);
 		}
 	}
+	StopAmbientEffect();
 
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	if (ALeeShieldShatterActor* ShatterActor = GetWorld()->SpawnActor<ALeeShieldShatterActor>(Center, FRotator::ZeroRotator, SpawnParams))
 	{
 		ShatterActor->StartShatter(ShardMesh, ShardMaterial, CurrentRadius, ShardCount, ShardLifetime, ShardSpeed, PushDirection.GetSafeNormal());
+	}
+}
+
+// 26.12.09 추가 - 상시 이펙트의 새 입자 생성만 멈춘다 (떨어지는 중인 핏방울은 액터가 정리될 때까지 계속 보인다)
+void ALeeGameplayCue_MagicShield::StopAmbientEffect()
+{
+	if (AmbientEffectComponent)
+	{
+		AmbientEffectComponent->Deactivate();
 	}
 }
 

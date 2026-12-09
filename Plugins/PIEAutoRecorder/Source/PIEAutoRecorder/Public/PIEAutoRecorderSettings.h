@@ -125,7 +125,7 @@ public:
 	UPROPERTY(config)
 	FString DefaultSaveDirectory;
 
-	// 창의 기본 파일명 형식. {level} {date} {time} {id} 치환.
+	// 창의 기본 파일명 형식. {level} {date}(YY.MM.DD) {time} {id} 치환.
 	UPROPERTY(config, EditAnywhere, Category = "저장 확인 창")
 	FString SaveFilenameFormat = TEXT("PIE_{level}_{date}_{time}");
 

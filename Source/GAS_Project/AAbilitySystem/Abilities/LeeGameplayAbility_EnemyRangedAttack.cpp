@@ -9,6 +9,7 @@
 #include "MotionWarpingComponent.h"
 #include "GameFramework/Character.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "TimerManager.h"
 #include "GAS_Project/MyTags.h"
 #include "GAS_Project/AWeapons/LeeProjectile.h"
 
@@ -80,7 +81,7 @@ void ULeeGameplayAbility_EnemyRangedAttack::ActivateAbility(
 	if (!CurrentAttackData.Montage)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[LeeGA_EnemyRangedAttack] Montage가 비어있어 애니메이션 없이 즉시 발사합니다 (임시)."));
-		FireOnce();
+		HandleFire();
 		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
 		return;
 	}
@@ -137,7 +138,7 @@ void ULeeGameplayAbility_EnemyRangedAttack::UpdateFacingWarpTarget()
 	MW->AddOrUpdateWarpTargetFromLocationAndRotation(WarpTargetName, AvatarLoc, ToTargetDir.Rotation());
 }
 
-// Fire 이벤트 수신 — 그 시점 타겟의 현재 위치로 투사체 1개를 발사한다(선행 조준 없음)
+// Fire 이벤트 수신 — 26.12.09 수정: 공격 데이터의 FirePattern대로 쏜다
 void ULeeGameplayAbility_EnemyRangedAttack::OnFireEventReceived(FGameplayEventData Payload)
 {
 	if (!GetActorInfo().IsNetAuthority() || !IsActive())
@@ -145,45 +146,70 @@ void ULeeGameplayAbility_EnemyRangedAttack::OnFireEventReceived(FGameplayEventDa
 		return;
 	}
 
-	FireOnce();
+	HandleFire();
 }
 
-// 실제 발사 처리 — 그 시점 타겟의 현재 위치로 투사체 1개를 발사한다(선행 조준 없음)
-void ULeeGameplayAbility_EnemyRangedAttack::FireOnce()
+// 26.12.09 추가 - Fire 한 번을 FirePattern에 맞춰 처리한다. 발사 시점은 전부 몽타주의 Fire 노티파이가 정한다
+void ULeeGameplayAbility_EnemyRangedAttack::HandleFire()
+{
+	switch (CurrentAttackData.FirePattern)
+	{
+	case ELeeRangedFirePattern::Fan:
+		FireFan();
+		break;
+
+	case ELeeRangedFirePattern::HoverThenFire:
+		// 첫 Fire = 띄움, 그다음 Fire마다 1발씩 날림 (다 날린 뒤 남는 Fire는 무시)
+		if (!bHoverSpawned)
+		{
+			bHoverSpawned = true;
+			SpawnHoverProjectiles();
+		}
+		else
+		{
+			LaunchNextHoverProjectile();
+		}
+		break;
+
+	default:
+		// 단발 — 연사는 몽타주에 Fire를 여러 개 찍어 Fire마다 1발씩 쏜다
+		FireOnce();
+		break;
+	}
+}
+
+// 26.12.09 추가 - 발사 원점: 머즐 소켓이 있으면 소켓 위치, 없으면 액터 위치
+FVector ULeeGameplayAbility_EnemyRangedAttack::GetMuzzleLocation() const
+{
+	const AActor* Avatar = GetAvatarActorFromActorInfo();
+	const ACharacter* Character = Cast<ACharacter>(Avatar);
+	if (Character && Character->GetMesh() && Character->GetMesh()->DoesSocketExist(CurrentAttackData.MuzzleSocketName))
+	{
+		return Character->GetMesh()->GetSocketLocation(CurrentAttackData.MuzzleSocketName);
+	}
+	return Avatar ? Avatar->GetActorLocation() : FVector::ZeroVector;
+}
+
+// 26.12.09 추가 - 데미지 Spec(투사체마다 따로)을 만들어 투사체 1개를 스폰한다.
+// Spec을 투사체끼리 나눠 쓰면 퍼펙트 가드 반사가 Spec을 고칠 때 다른 투사체까지 바뀌므로 매번 새로 만든다
+ALeeProjectile* ULeeGameplayAbility_EnemyRangedAttack::SpawnProjectile(const FVector& Location, const FRotator& Rotation)
 {
 	AActor* Avatar = GetAvatarActorFromActorInfo();
-	if (!Avatar || !CurrentAttackData.ProjectileClass)
-	{
-		return;
-	}
-
-	AActor* Target = GetAimTarget();
-	if (!Target)
-	{
-		// 발사 순간 타겟이 없으면 유령 발사를 막는다 (사망/타겟 이탈 직후 등)
-		return;
-	}
-
-	const ACharacter* Character = Cast<ACharacter>(Avatar);
-	const FVector MuzzleLocation =
-		(Character && Character->GetMesh() && Character->GetMesh()->DoesSocketExist(CurrentAttackData.MuzzleSocketName))
-		? Character->GetMesh()->GetSocketLocation(CurrentAttackData.MuzzleSocketName)
-		: Avatar->GetActorLocation();
-
-	const FVector AimDirection = (Target->GetActorLocation() - MuzzleLocation).GetSafeNormal();
-	const FRotator AimRotation = AimDirection.Rotation();
-
 	UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
-	if (!ASC || !DamageEffect)
+	if (!Avatar || !ASC || !CurrentAttackData.ProjectileClass)
+	{
+		return nullptr;
+	}
+	if (!DamageEffect)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[LeeGA_EnemyRangedAttack] DamageEffect가 설정되지 않음. BP에서 지정해주세요."));
-		return;
+		return nullptr;
 	}
 
 	FGameplayEffectSpecHandle SpecHandle = ASC->MakeOutgoingSpec(DamageEffect, GetAbilityLevel(), ASC->MakeEffectContext());
 	if (!SpecHandle.IsValid())
 	{
-		return;
+		return nullptr;
 	}
 
 	SpecHandle.Data->SetSetByCallerMagnitude(MyTags::Souls::SetByCaller_Damage, -CurrentAttackData.BaseDamage);
@@ -193,23 +219,166 @@ void ULeeGameplayAbility_EnemyRangedAttack::FireOnce()
 		SpecHandle.Data->AddDynamicAssetTag(DamageTypeTag);
 	}
 
-	UWorld* World = Avatar->GetWorld();
-	ALeeProjectile* Projectile = World->SpawnActorDeferred<ALeeProjectile>(
-		CurrentAttackData.ProjectileClass, FTransform(AimRotation, MuzzleLocation),
+	const FTransform SpawnTransform(Rotation, Location);
+	ALeeProjectile* Projectile = Avatar->GetWorld()->SpawnActorDeferred<ALeeProjectile>(
+		CurrentAttackData.ProjectileClass, SpawnTransform,
 		Avatar, Cast<APawn>(Avatar), ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 
 	if (Projectile)
 	{
 		Projectile->InitProjectile(SpecHandle, Avatar);
 		Projectile->InitKnockback(CurrentAttackData.Knockback);
-		Projectile->FinishSpawning(FTransform(AimRotation, MuzzleLocation));
+		Projectile->FinishSpawning(SpawnTransform);
 	}
-
-	UE_LOG(LogTemp, Log, TEXT("[LeeRanged] Fire actor=%s target=%s"), *GetNameSafe(Avatar), *GetNameSafe(Target));
+	return Projectile;
 }
 
+// 실제 발사 처리 — 그 시점 타겟의 현재 위치로 투사체 1개를 발사한다(선행 조준 없음)
+void ULeeGameplayAbility_EnemyRangedAttack::FireOnce()
+{
+	AActor* Target = GetAimTarget();
+	if (!Target)
+	{
+		// 발사 순간 타겟이 없으면 유령 발사를 막는다 (사망/타겟 이탈 직후 등)
+		return;
+	}
+
+	const FVector MuzzleLocation = GetMuzzleLocation();
+	const FRotator AimRotation = (Target->GetActorLocation() - MuzzleLocation).GetSafeNormal().Rotation();
+	SpawnProjectile(MuzzleLocation, AimRotation);
+
+	UE_LOG(LogTemp, Log, TEXT("[LeeRanged] Fire actor=%s target=%s"), *GetNameSafe(GetAvatarActorFromActorInfo()), *GetNameSafe(Target));
+}
+
+// 26.12.09 추가 - [부채꼴] 대상 방향을 가운데로, 좌우 SpreadAngle 범위에 같은 간격으로 동시에 쏜다
+void ULeeGameplayAbility_EnemyRangedAttack::FireFan()
+{
+	AActor* Target = GetAimTarget();
+	if (!Target)
+	{
+		return;
+	}
+
+	const FVector MuzzleLocation = GetMuzzleLocation();
+	const FRotator AimRotation = (Target->GetActorLocation() - MuzzleLocation).GetSafeNormal().Rotation();
+	const int32 Count = FMath::Max(1, CurrentAttackData.ProjectileCount);
+
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		// 1발이면 가운데, 여러 발이면 -Spread/2 ~ +Spread/2를 같은 간격으로 나눈다
+		const float YawOffset = (Count == 1) ? 0.0f
+			: -CurrentAttackData.SpreadAngle * 0.5f + CurrentAttackData.SpreadAngle * Index / (Count - 1);
+		SpawnProjectile(MuzzleLocation, AimRotation + FRotator(0.0f, YawOffset, 0.0f));
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[LeeRanged] Fan x%d actor=%s target=%s"), Count, *GetNameSafe(GetAvatarActorFromActorInfo()), *GetNameSafe(Target));
+}
+
+// 26.12.09 추가 - [띄웠다가 발사] 캐릭터 뒤쪽 위에 세운 반원(오른쪽→위→왼쪽) 위에 같은 간격으로 띄운다
+void ULeeGameplayAbility_EnemyRangedAttack::SpawnHoverProjectiles()
+{
+	AActor* Avatar = GetAvatarActorFromActorInfo();
+	AActor* Target = GetAimTarget();
+	if (!Avatar || !Target)
+	{
+		return;
+	}
+
+	const FVector Forward = Avatar->GetActorForwardVector();
+	const FVector Right = Avatar->GetActorRightVector();
+	const FVector Center = Avatar->GetActorLocation() + FVector::UpVector * CurrentAttackData.HoverHeight - Forward * 30.0f;
+	const int32 Count = FMath::Max(1, CurrentAttackData.ProjectileCount);
+
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		// 1발이면 맨 위(90도), 여러 발이면 0~180도를 같은 간격으로 나눈다
+		const float AngleRad = FMath::DegreesToRadians((Count == 1) ? 90.0f : 180.0f * Index / (Count - 1));
+		const FVector Location = Center
+			+ Right * (FMath::Cos(AngleRad) * CurrentAttackData.HoverRadius)
+			+ FVector::UpVector * (FMath::Sin(AngleRad) * CurrentAttackData.HoverRadius);
+		const FRotator FacingTarget = (Target->GetActorLocation() - Location).GetSafeNormal().Rotation();
+
+		if (ALeeProjectile* Projectile = SpawnProjectile(Location, FacingTarget))
+		{
+			Projectile->StartHold();
+			HoveringProjectiles.Add(Projectile);
+		}
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[LeeRanged] Hover x%d actor=%s"), HoveringProjectiles.Num(), *GetNameSafe(Avatar));
+}
+
+// 26.12.09 추가 - [띄웠다가 발사] 떠 있는 투사체를 하나 꺼내 그 순간 대상 위치로 날린다 (이미 사라진 것은 건너뜀)
+void ULeeGameplayAbility_EnemyRangedAttack::LaunchNextHoverProjectile()
+{
+	while (HoveringProjectiles.Num() > 0 && !IsValid(HoveringProjectiles[0]))
+	{
+		HoveringProjectiles.RemoveAt(0);
+	}
+	if (HoveringProjectiles.Num() == 0)
+	{
+		return;
+	}
+
+	ALeeProjectile* Projectile = HoveringProjectiles[0];
+	HoveringProjectiles.RemoveAt(0);
+
+	const AActor* Target = GetAimTarget();
+	const FVector Direction = Target
+		? (Target->GetActorLocation() - Projectile->GetActorLocation()).GetSafeNormal()
+		: Projectile->GetActorForwardVector();
+	Projectile->Launch(Direction);
+}
+
+// 26.12.09 추가 - [띄웠다가 발사] 몽타주가 끝난 뒤 남은 투사체를 하나 날리고, 다 날렸으면 어빌리티를 끝낸다
+void ULeeGameplayAbility_EnemyRangedAttack::LaunchRemainingHoverTick()
+{
+	LaunchNextHoverProjectile();
+
+	if (HoveringProjectiles.Num() == 0)
+	{
+		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, /*Replicate*/true, /*WasCancelled*/false);
+	}
+}
+
+// 26.12.09 추가 - 남은 투사체 타이머를 멈추고, 아직 날리지 않은 투사체는 없앤다 (공격이 끊기면 떠 있던 것도 사라진다)
+void ULeeGameplayAbility_EnemyRangedAttack::StopFirePattern()
+{
+	if (const AActor* Avatar = GetAvatarActorFromActorInfo())
+	{
+		Avatar->GetWorldTimerManager().ClearTimer(HoverFallbackTimerHandle);
+	}
+
+	for (ALeeProjectile* Projectile : HoveringProjectiles)
+	{
+		if (IsValid(Projectile))
+		{
+			Projectile->Destroy();
+		}
+	}
+	HoveringProjectiles.Reset();
+	bHoverSpawned = false;
+}
+
+// 몽타주 정상 종료(블렌드 아웃 포함) — 26.12.09 수정: 띄운 투사체가 남아 있으면 HoverFallbackInterval 간격으로
+// 마저 날린 뒤 끝낸다 (Fire 노티파이가 띄운 수보다 적은 몽타주 대비). 남은 게 없으면 바로 끝낸다
 void ULeeGameplayAbility_EnemyRangedAttack::OnMontageCompleted()
 {
+	const AActor* Avatar = GetAvatarActorFromActorInfo();
+	if (Avatar && Avatar->GetWorldTimerManager().IsTimerActive(HoverFallbackTimerHandle))
+	{
+		// 블렌드 아웃·완료가 둘 다 불려도 타이머는 한 번만 시작한다
+		return;
+	}
+
+	HoveringProjectiles.RemoveAll([](const TObjectPtr<ALeeProjectile>& Projectile) { return !IsValid(Projectile); });
+	if (Avatar && HoveringProjectiles.Num() > 0)
+	{
+		Avatar->GetWorldTimerManager().SetTimer(HoverFallbackTimerHandle, this, &ThisClass::LaunchRemainingHoverTick,
+			CurrentAttackData.HoverFallbackInterval, true, 0.0f);
+		return;
+	}
+
 	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, /*Replicate*/true, /*WasCancelled*/false);
 }
 
@@ -237,6 +406,9 @@ void ULeeGameplayAbility_EnemyRangedAttack::EndAbility(
 			MW->RemoveWarpTarget(WarpTargetName);
 		}
 	}
+
+	// 26.12.09 추가 - 연사·띄움 타이머 정지, 날리지 않은 투사체 제거
+	StopFirePattern();
 
 	CurrentAttackData = FLeeRangedAttackData();
 
