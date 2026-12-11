@@ -19,6 +19,8 @@ ULeeSoulsStatSet::ULeeSoulsStatSet()
 	, EstusCharges(3.f)
 	, MaxEstusCharges(3.f)
 	, EstusHealAmount(40.f)
+	, FP(0.f)
+	, MaxFP(30.f)
 {
 	bOutOfHealth = false;
 	bOutOfStamina = false;
@@ -27,6 +29,7 @@ ULeeSoulsStatSet::ULeeSoulsStatSet()
 	MaxStaminaBeforeAttributeChange = 0.0f;
 	StaminaBeforeAttributeChange = 0.0f;
 	EstusChargesBeforeAttributeChange = 0.0f;
+	FPBeforeAttributeChange = 0.0f;
 }
 
 // 26.11.02 추가 - 클라이언트로 복제할 어트리뷰트 등록 (값이 같아도 항상 OnRep 호출 → 예측 값 보정)
@@ -41,6 +44,8 @@ void ULeeSoulsStatSet::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME_CONDITION_NOTIFY(ULeeSoulsStatSet, EstusCharges, COND_None, REPNOTIFY_Always);
 	DOREPLIFETIME_CONDITION_NOTIFY(ULeeSoulsStatSet, MaxEstusCharges, COND_None, REPNOTIFY_Always);
 	DOREPLIFETIME_CONDITION_NOTIFY(ULeeSoulsStatSet, EstusHealAmount, COND_None, REPNOTIFY_Always);
+	DOREPLIFETIME_CONDITION_NOTIFY(ULeeSoulsStatSet, FP, COND_None, REPNOTIFY_Always);
+	DOREPLIFETIME_CONDITION_NOTIFY(ULeeSoulsStatSet, MaxFP, COND_None, REPNOTIFY_Always);
 }
 
 // 클라이언트: Health 복제 수신 → HUD 갱신 이벤트 (사망 판정은 서버의 PostGameplayEffectExecute가 담당)
@@ -100,6 +105,21 @@ void ULeeSoulsStatSet::OnRep_EstusHealAmount(const FGameplayAttributeData& OldVa
 	GAMEPLAYATTRIBUTE_REPNOTIFY(ULeeSoulsStatSet, EstusHealAmount, OldValue);
 }
 
+// 26.12.11 추가 - 클라이언트: FP 복제 수신 → 구슬 HUD 갱신 이벤트
+void ULeeSoulsStatSet::OnRep_FP(const FGameplayAttributeData& OldValue)
+{
+	GAMEPLAYATTRIBUTE_REPNOTIFY(ULeeSoulsStatSet, FP, OldValue);
+
+	const float OldFP = OldValue.GetCurrentValue();
+	OnFPChanged.Broadcast(nullptr, nullptr, nullptr, GetFP() - OldFP, OldFP, GetFP());
+}
+
+// 26.12.11 추가 - 클라이언트: FP 최대치 복제 수신
+void ULeeSoulsStatSet::OnRep_MaxFP(const FGameplayAttributeData& OldValue)
+{
+	GAMEPLAYATTRIBUTE_REPNOTIFY(ULeeSoulsStatSet, MaxFP, OldValue);
+}
+
 bool ULeeSoulsStatSet::PreGameplayEffectExecute(FGameplayEffectModCallbackData& Data)
 {
 	if (!Super::PreGameplayEffectExecute(Data))
@@ -130,6 +150,7 @@ bool ULeeSoulsStatSet::PreGameplayEffectExecute(FGameplayEffectModCallbackData& 
 	MaxStaminaBeforeAttributeChange = GetMaxStamina();
 
 	EstusChargesBeforeAttributeChange = GetEstusCharges();
+	FPBeforeAttributeChange = GetFP();
 	return true;}
 
 void ULeeSoulsStatSet::PostGameplayEffectExecute(const FGameplayEffectModCallbackData& Data)
@@ -169,6 +190,17 @@ void ULeeSoulsStatSet::PostGameplayEffectExecute(const FGameplayEffectModCallbac
 		{
 			OnEstusChargesChanged.Broadcast(Data.EffectSpec.GetEffectContext().GetOriginalInstigator(), Data.EffectSpec.GetEffectContext().GetEffectCauser(),
 				&Data.EffectSpec, Data.EvaluatedData.Magnitude, EstusChargesBeforeAttributeChange, GetEstusCharges());
+		}
+	}
+	// 26.12.11 추가 - FP를 0 ~ MaxFP로 제한하고, 값이 바뀌었으면 알린다 (구슬 HUD·필드 저장)
+	if (Data.EvaluatedData.Attribute == GetFPAttribute())
+	{
+		SetFP(FMath::Clamp(GetFP(), 0.0f, GetMaxFP()));
+
+		if (GetFP() != FPBeforeAttributeChange)
+		{
+			OnFPChanged.Broadcast(Data.EffectSpec.GetEffectContext().GetOriginalInstigator(), Data.EffectSpec.GetEffectContext().GetEffectCauser(),
+				&Data.EffectSpec, Data.EvaluatedData.Magnitude, FPBeforeAttributeChange, GetFP());
 		}
 	}
 	const bool bIsDamageFromSelfDestruct = Data.EffectSpec.GetDynamicAssetTags().HasTagExact(MyTags::Souls::Gameplay_DamageSelfDestruct);

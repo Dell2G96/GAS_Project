@@ -25,6 +25,8 @@ public:
 	ATTRIBUTE_ACCESSORS(ULeeSoulsStatSet, EstusCharges);
 	ATTRIBUTE_ACCESSORS(ULeeSoulsStatSet, MaxEstusCharges);
 	ATTRIBUTE_ACCESSORS(ULeeSoulsStatSet, EstusHealAmount);
+	ATTRIBUTE_ACCESSORS(ULeeSoulsStatSet, FP);
+	ATTRIBUTE_ACCESSORS(ULeeSoulsStatSet, MaxFP);
 
 
 
@@ -55,13 +57,23 @@ public:
 	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_EstusHealAmount, Category = "Lee|SoulsStats")
 	FGameplayAttributeData EstusHealAmount;
 
+	// 26.12.11 추가 - 스킬 자원 FP (정수 점수, 10점 = 구슬 1칸). 퍼펙트 가드·퍼펙트 회피로만 차고, 스킬이 소모한다
+	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_FP, Category = "Lee|SoulsStats")
+	FGameplayAttributeData FP;
+
+	// 26.12.11 추가 - FP 최대치 (기본 30 = 구슬 3칸)
+	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_MaxFP, Category = "Lee|SoulsStats")
+	FGameplayAttributeData MaxFP;
+
 	mutable FLeeAttributeEvent OnHealthChanged;
 	mutable FLeeAttributeEvent OnStaminaChanged;
 	mutable FLeeAttributeEvent OnMaxHealthChanged;
 	mutable FLeeAttributeEvent OnMaxStaminaChanged;
 	// 26.10.30 추가 - 에스트 횟수 변경 (HUD 표시용)
 	mutable FLeeAttributeEvent OnEstusChargesChanged;
-	
+	// 26.12.11 추가 - FP 변경 (구슬 HUD·필드 저장용)
+	mutable FLeeAttributeEvent OnFPChanged;
+
 	// Delegate to broadcast when the health attribute reaches zero
 	mutable FLeeAttributeEvent OnOutOfHealth;
 
@@ -91,6 +103,9 @@ public:
 	// 변경 전에 에스트 횟수를 저장
 	float EstusChargesBeforeAttributeChange;
 
+	// 26.12.11 추가 - 변경 전에 FP를 저장
+	float FPBeforeAttributeChange;
+
 protected:
 	// 26.11.02 추가 - 서버 값이 클라이언트에 복제될 때 호출. ASC에 변경을 알리고 HUD용 이벤트를 브로드캐스트한다
 	UFUNCTION()
@@ -107,6 +122,10 @@ protected:
 	void OnRep_MaxEstusCharges(const FGameplayAttributeData& OldValue);
 	UFUNCTION()
 	void OnRep_EstusHealAmount(const FGameplayAttributeData& OldValue);
+	UFUNCTION()
+	void OnRep_FP(const FGameplayAttributeData& OldValue);
+	UFUNCTION()
+	void OnRep_MaxFP(const FGameplayAttributeData& OldValue);
 
 	virtual bool PreGameplayEffectExecute(FGameplayEffectModCallbackData& Data) override;
 	virtual void PostGameplayEffectExecute(const FGameplayEffectModCallbackData& Data) override;

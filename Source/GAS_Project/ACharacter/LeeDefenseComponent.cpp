@@ -177,6 +177,9 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 		// UE_LOG(LogLee, Warning, TEXT("[임시디버그][PerfectDodge] 판정 성공 → Owner=%s 에 Event 발송"), *GetNameSafe(Owner));
 
 		SendGameplayEventTo(Owner, MyTags::Souls::Event_Defense_PerfectDodge, Attacker);
+
+		// 26.12.11 추가 - 퍼펙트 회피 보상: FP 획득
+		GrantFP(PerfectDodgeFPGain);
 		return;
 	}
 
@@ -204,6 +207,9 @@ void ULeeDefenseComponent::HandleDamageResolved(AActor* EffectInstigator, AActor
 		const float ParryAngle = EffectSpec->GetSetByCallerMagnitude(MyTags::Souls::SetByCaller_ParryAngle, /*WarnIfNotFound*/false, NoParryAngle);
 		SendGameplayEventTo(Owner, MyTags::Souls::Event_Defense_PerfectGuard, Attacker, ParryAngle);
 		SendEventToOwningClient(MyTags::Souls::Event_Defense_PerfectGuard, Attacker, ParryAngle);
+
+		// 26.12.11 추가 - 퍼펙트 가드 보상: FP 획득 (근접·투사체·AOE 모두 이 분기를 지난다)
+		GrantFP(PerfectGuardFPGain);
 
 		// 26.12.02 추가 - 투사체(화살·마법탄)를 퍼펙트 가드하면 멀리서 쏜 공격자는 패링당하지 않는다
 		// (스태미나 감소·공격 취소·패링당함 몽타주 없음). 대신 투사체가 공격자에게 반사된다 (ALeeProjectile)
@@ -711,6 +717,24 @@ void ULeeDefenseComponent::AddStamina(float Amount)
 	{
 		SpecHandle.Data->SetSetByCallerMagnitude(MyTags::Souls::SetByCaller_StaminaDamage, Amount);
 		ASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
+	}
+}
+
+// 26.12.11 추가 - [서버] 퍼펙트 가드·퍼펙트 회피 보상으로 FP를 더한다 (FPChangeEffect가 비어 있으면 아무것도 안 함)
+void ULeeDefenseComponent::GrantFP(float Amount)
+{
+	UAbilitySystemComponent* ASC = GetOwnerASC();
+	if (!ASC || !FPChangeEffect || Amount <= 0.0f || GetOwnerRole() != ROLE_Authority)
+	{
+		return;
+	}
+
+	FGameplayEffectSpecHandle SpecHandle = ASC->MakeOutgoingSpec(FPChangeEffect, /*Level*/1.0f, ASC->MakeEffectContext());
+	if (SpecHandle.IsValid())
+	{
+		SpecHandle.Data->SetSetByCallerMagnitude(MyTags::Souls::SetByCaller_FP, Amount);
+		ASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
+		UE_LOG(LogLee, Log, TEXT("[FP] %s +%.0f → %.0f"), *GetNameSafe(GetOwner()), Amount, ASC->GetNumericAttribute(ULeeSoulsStatSet::GetFPAttribute()));
 	}
 }
 

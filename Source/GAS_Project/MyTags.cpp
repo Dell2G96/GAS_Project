@@ -101,6 +101,12 @@ namespace MyTags
 		UE_DEFINE_GAMEPLAY_TAG(InputTag_QuickSlot_1,"InputTag.QuickSlot.1")
 		UE_DEFINE_GAMEPLAY_TAG(InputTag_QuickSlot_2,"InputTag.QuickSlot.2")
 		UE_DEFINE_GAMEPLAY_TAG(InputTag_QuickSlot_3,"InputTag.QuickSlot.3")
+		// 26.12.11 추가 - 스킬 입력 태그 (Ctrl + 좌클릭 = 1, Ctrl + 우클릭 = 2)
+		UE_DEFINE_GAMEPLAY_TAG(InputTag_Skill,"InputTag.Skill")
+		UE_DEFINE_GAMEPLAY_TAG(InputTag_Skill_1,"InputTag.Skill.1")
+		UE_DEFINE_GAMEPLAY_TAG(InputTag_Skill_2,"InputTag.Skill.2")
+		// 26.12.11 추가 - 스킬 GA 식별 태그
+		UE_DEFINE_GAMEPLAY_TAG(Ability_Skill, "Souls.Abilities.Skill")
 
 		// ----- 어빌리티 식별 태그 (AbilityTags / CancelAbilities 매칭용) -----
 		// 약공격/강공격 어빌리티 식별 태그 (각 BP의 AbilityTags에서 사용)
@@ -302,6 +308,7 @@ namespace MyTags
 		UE_DEFINE_GAMEPLAY_TAG(SetByCaller_HitStopDuration, "Souls.SetByCaller.HitStop.Duration")
 		UE_DEFINE_GAMEPLAY_TAG(SetByCaller_HitStopTimeScale, "Souls.SetByCaller.HitStop.TimeScale")
 		UE_DEFINE_GAMEPLAY_TAG(SetByCaller_ParryAngle, "Souls.SetByCaller.ParryAngle")	// 26.11.29 추가
+		UE_DEFINE_GAMEPLAY_TAG(SetByCaller_FP, "Souls.SetByCaller.FP")	// 26.12.11 추가
 
 		// ----- GameplayCue -----
 		UE_DEFINE_GAMEPLAY_TAG(GameplayCue_FinishIndicator, "GameplayCue.Souls.FinishIndicator")

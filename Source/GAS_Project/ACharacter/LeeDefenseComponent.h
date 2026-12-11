@@ -274,4 +274,23 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Defense|Airborne", meta = (ClampMin = "0.0"))
 	float DownDamageMultiplier = 1.0f;
 
+	/**
+	 * 26.12.11 추가 - 퍼펙트 가드·퍼펙트 회피 성공 때 FP를 더하는 즉시 GE (GE_FP_Change, SetByCaller Souls.SetByCaller.FP).
+	 * 비어 있으면 FP를 얻지 않는다 (Enemy BP는 비워 둔다).
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Defense|FP")
+	TSubclassOf<UGameplayEffect> FPChangeEffect;
+
+	/** 26.12.11 추가 - 퍼펙트 가드 1회에 얻는 FP 점수 (10점 = 구슬 1칸) */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Defense|FP", meta = (ClampMin = "0.0"))
+	float PerfectGuardFPGain = 1.0f;
+
+	/** 26.12.11 추가 - 퍼펙트 회피 1회에 얻는 FP 점수 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lee|Defense|FP", meta = (ClampMin = "0.0"))
+	float PerfectDodgeFPGain = 1.0f;
+
+private:
+	/** 26.12.11 추가 - [서버] FPChangeEffect로 FP를 Amount만큼 더한다 (0 ~ MaxFP 제한은 StatSet이 한다) */
+	void GrantFP(float Amount);
+
 };

@@ -90,6 +90,12 @@ namespace MyTags
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_QuickSlot_1)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_QuickSlot_2)
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_QuickSlot_3)
+		// 26.12.11 추가 - 스킬 입력. 부모(InputTag.Skill)로 "스킬 입력인가"를 검사하고, 슬롯별 태그로 GA를 찾는다
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_Skill)
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_Skill_1)
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_Skill_2)
+		// 26.12.11 추가 - 스킬 GA 식별 태그
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_Skill)
 
 		// ----- 어빌리티 식별 태그 (AbilityTags / CancelAbilities 매칭용) -----
 		// 약공격 어빌리티 식별 태그 — 약공격 BP의 AbilityTags에서 사용
@@ -338,6 +344,8 @@ namespace MyTags
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(SetByCaller_HitStopTimeScale);
 		// 26.11.29 추가 - 칼이 들어온 쪽 각도(도, 방어자 기준). 근접 공격 GA가 싣고, 퍼펙트 가드 때 방향별 패리 섹션 선택에 쓴다
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(SetByCaller_ParryAngle);
+		// 26.12.11 추가 - FP 변경량 (획득은 양수, 스킬 비용은 음수). GE_FP_Change가 이 값을 FP에 더한다
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(SetByCaller_FP);
 
 		// ----- GameplayCue -----
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(GameplayCue_FinishIndicator);
