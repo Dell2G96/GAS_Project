@@ -142,6 +142,21 @@ void ULeeSaveSubsystem::UpdateEstusCharges(float NewEstusCharges)
 	}
 }
 
+// 26.12.11 추가 - 저장 캐시의 필드 FP를 돌려준다 (필드에서 ASC가 초기화될 때마다 읽는다)
+float ULeeSaveSubsystem::GetSavedFP() const
+{
+	return SaveGame ? SaveGame->FP : 0.0f;
+}
+
+// 26.12.11 추가 - 필드 FP를 메모리에만 기록한다 (게임 종료·휴식·원정 출발 때 디스크에 저장됨)
+void ULeeSaveSubsystem::UpdateFP(float NewFP)
+{
+	if (SaveGame)
+	{
+		SaveGame->FP = NewFP;
+	}
+}
+
 // 현재 데이터를 슬롯에 저장한다
 void ULeeSaveSubsystem::SaveToDisk()
 {

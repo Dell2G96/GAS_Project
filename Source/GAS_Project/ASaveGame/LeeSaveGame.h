@@ -41,4 +41,8 @@ public:
 	// 26.11.12 추가 - 처치한 보스 ID (호스트·게스트 각자 자기 세이브에 기록)
 	UPROPERTY()
 	TSet<FName> DefeatedBossIds;
+
+	// 26.12.11 추가 - 필드의 FP (보스 원정 중 값은 기록하지 않는다). 처음 시작 값이 0이라 "저장된 적 없음" 표시값이 필요 없다
+	UPROPERTY()
+	float FP = 0.0f;
 };

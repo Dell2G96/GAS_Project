@@ -72,6 +72,7 @@ void ULeeHealthComponent::InitializeWithAbilitySystem(class ULeeAbilitySystemCom
 	HealthSet->OnStaminaChanged.AddUObject(this, &ThisClass::HandleStaminaChanged);
 	HealthSet->OnOutOfHealth.AddUObject(this, &ThisClass::HandleOutOfHealth);
 	HealthSet->OnEstusChargesChanged.AddUObject(this, &ThisClass::HandleEstusChargesChanged);
+	HealthSet->OnFPChanged.AddUObject(this, &ThisClass::HandleFPChanged);
 
 
 	AbilitySystemComponent->SetNumericAttributeBase(ULeeSoulsStatSet::GetHealthAttribute(), HealthSet->GetMaxHealth());
@@ -90,6 +91,16 @@ void ULeeHealthComponent::InitializeWithAbilitySystem(class ULeeAbilitySystemCom
 		SaveSubsystem->UpdateEstusCharges(StartEstusCharges);
 	}
 
+	// 26.12.11 추가 - 필드에서는 초기화될 때마다 저장 캐시의 FP로 복원한다 (1회 제한 없음).
+	// 필드에서는 FP가 바뀔 때마다 캐시도 갱신되므로 부활 때 다시 넣어도 값이 같고, 원정에서 돌아와 새 ASC가 생겨도 필드 값을 되찾는다.
+	// 보스전(호스트·게스트)과 게스트의 서버 복제본은 건드리지 않는다 → 새 PlayerState의 기본값 0에서 시작
+	if (ULeeSaveSubsystem* FieldSaveSubsystem = GetFieldSaveSubsystem())
+	{
+		const float SavedFP = FMath::Clamp(FieldSaveSubsystem->GetSavedFP(), 0.0f, HealthSet->GetMaxFP());
+		AbilitySystemComponent->SetNumericAttributeBase(ULeeSoulsStatSet::GetFPAttribute(), SavedFP);
+		UE_LOG(LogLee, Log, TEXT("[FP] %s 필드 FP 복원 %.0f"), *GetNameSafe(Owner), SavedFP);
+	}
+
 	ClearGameplayTags();
 
 	OnHealthChanged.Broadcast(this, HealthSet->GetHealth(), HealthSet->GetHealth(), nullptr);
@@ -97,6 +108,7 @@ void ULeeHealthComponent::InitializeWithAbilitySystem(class ULeeAbilitySystemCom
 	OnStaminaChanged.Broadcast(this, HealthSet->GetStamina(), HealthSet->GetStamina(), nullptr);
 	OnMaxStaminaChanged.Broadcast(this, HealthSet->GetMaxStamina(), HealthSet->GetMaxStamina(), nullptr);
 	OnEstusChargesChanged.Broadcast(this, HealthSet->GetEstusCharges(), HealthSet->GetEstusCharges(), nullptr);
+	OnFPChanged.Broadcast(this, HealthSet->GetFP(), HealthSet->GetFP(), nullptr);
 }
 
 
@@ -112,6 +124,7 @@ void ULeeHealthComponent::UninitializeFromAbilitySystem()
 		HealthSet->OnMaxStaminaChanged.RemoveAll(this);
 		HealthSet->OnOutOfHealth.RemoveAll(this);
 		HealthSet->OnEstusChargesChanged.RemoveAll(this);
+		HealthSet->OnFPChanged.RemoveAll(this);
 	}
 
 	HealthSet = nullptr;
@@ -202,6 +215,40 @@ void ULeeHealthComponent::HandleEstusChargesChanged(AActor* DamageInstigator, AA
 	{
 		SaveSubsystem->UpdateEstusCharges(NewValue);
 	}
+}
+
+// 26.12.11 추가 - 현재 FP (구슬 HUD 표시용)
+float ULeeHealthComponent::GetFP() const
+{
+	return (HealthSet ? HealthSet->GetFP() : 0.0f);
+}
+
+// 26.12.11 추가 - FP 최대치
+float ULeeHealthComponent::GetMaxFP() const
+{
+	return (HealthSet ? HealthSet->GetMaxFP() : 0.0f);
+}
+
+// 26.12.11 추가 - FP 변경을 HUD에 알리고, 필드에서만 저장 캐시에 기록한다 (보스전 값은 필드 진행에 섞지 않는다)
+void ULeeHealthComponent::HandleFPChanged(AActor* DamageInstigator, AActor* DamageCauser,
+	const FGameplayEffectSpec* DamageEffectSpec, float DamageMagnitude, float OldValue, float NewValue)
+{
+	OnFPChanged.Broadcast(this, OldValue, NewValue, DamageInstigator);
+
+	if (ULeeSaveSubsystem* FieldSaveSubsystem = GetFieldSaveSubsystem())
+	{
+		FieldSaveSubsystem->UpdateFP(NewValue);
+	}
+}
+
+// 26.12.11 추가 - 필드(보스전이 아님)에서 로컬 플레이어가 조종하는 서버 Pawn일 때만 세이브 Subsystem을 돌려준다
+ULeeSaveSubsystem* ULeeHealthComponent::GetFieldSaveSubsystem() const
+{
+	if (ULeeBossPartySubsystem::IsBossMultiplayer(this))
+	{
+		return nullptr;
+	}
+	return GetSaveSubsystemForLocalPlayer();
 }
 
 // 서버(Standalone/Listen 호스트)에서 로컬 플레이어가 조종하는 Pawn일 때만 세이브 Subsystem을 돌려준다

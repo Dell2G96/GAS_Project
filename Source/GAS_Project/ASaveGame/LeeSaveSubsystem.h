@@ -57,6 +57,12 @@ public:
 	// 에스트 횟수를 메모리에만 갱신 (디스크 저장은 휴식/종료 때)
 	void UpdateEstusCharges(float NewEstusCharges);
 
+	// 26.12.11 추가 - 저장 캐시의 필드 FP. 에스트와 달리 1회 소비 제한이 없다 (원정 복귀 때 새 ASC가 다시 읽어야 하므로)
+	float GetSavedFP() const;
+
+	// 26.12.11 추가 - 필드 FP를 메모리에만 갱신 (디스크 저장은 휴식·원정 출발·종료 때)
+	void UpdateFP(float NewFP);
+
 	// 현재 데이터를 슬롯에 저장
 	void SaveToDisk();
 
