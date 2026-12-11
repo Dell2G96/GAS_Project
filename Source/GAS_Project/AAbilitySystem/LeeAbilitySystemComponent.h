@@ -44,7 +44,10 @@ public:
 protected:
 	virtual void AbilitySpecInputPressed(FGameplayAbilitySpec& Spec) override;
 	virtual void AbilitySpecInputReleased(FGameplayAbilitySpec& Spec) override;
-	
+
+	/** 26.12.11 추가 - 스킬 입력을 실행 중인 어빌리티(평타)에 먼저 넘긴다. 하나라도 받으면(연계 예약) true */
+	bool TryRouteSkillInputToActiveAbility(const FGameplayTag& InputTag);
+
 protected:
 
 	TArray<FGameplayAbilitySpecHandle> InputPressedSpecHandles;

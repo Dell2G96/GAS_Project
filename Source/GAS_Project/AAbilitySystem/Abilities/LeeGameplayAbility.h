@@ -39,6 +39,18 @@ public:
 
 	virtual void OnGiveAbility(const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilitySpec& Spec) override;
 	virtual bool CanActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayTagContainer* SourceTags = nullptr, const FGameplayTagContainer* TargetTags = nullptr, OUT FGameplayTagContainer* OptionalRelevantTags = nullptr) const override;
+
+	/**
+	 * 26.12.11 추가 - 활성화 그룹 검사를 뺀 발동 검사 (태그·비용·쿨다운 + 파생 클래스의 추가 검사).
+	 * CanActivateAbility = 이 함수 + 활성화 그룹 검사. 평타가 스킬로 연계하기 전에, 평타를 끝내도 스킬이 확실히 나가는지 미리 확인할 때 쓴다.
+	 */
+	virtual bool CanActivateIgnoringActivationGroup(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayTagContainer* SourceTags = nullptr, const FGameplayTagContainer* TargetTags = nullptr, OUT FGameplayTagContainer* OptionalRelevantTags = nullptr) const;
+
+	/**
+	 * 26.12.11 추가 - [로컬] 이 어빌리티가 실행 중일 때 스킬 입력(InputTag.Skill.*)을 대신 받을지.
+	 * 받았으면 true → ASC는 그 입력으로 일반 발동을 시도하지 않는다 (입력을 한 경로에서만 처리). 기본은 받지 않음.
+	 */
+	virtual bool TryConsumeLinkInput(const FGameplayTag& InputTag) { return false; }
 	virtual void ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData) override;
 	virtual void EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled) override;
 	virtual void SetCanBeCanceled(bool bCanBeCanceled) override;

@@ -50,7 +50,8 @@ bool ULeeGameplayAbility::CanActivateAbility(const FGameplayAbilitySpecHandle Ha
 		return false;
 	}
 
-	if (!Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags))
+	// 26.12.11 수정 - 그룹 검사 앞부분을 CanActivateIgnoringActivationGroup으로 분리 (검사 내용은 같음)
+	if (!CanActivateIgnoringActivationGroup(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags))
 	{
 		return false;
 	}
@@ -63,6 +64,19 @@ bool ULeeGameplayAbility::CanActivateAbility(const FGameplayAbilitySpecHandle Ha
 	}
 
 	return true;
+}
+
+// 26.12.11 추가 - 활성화 그룹을 뺀 발동 검사. 기본은 엔진 검사(태그·비용·쿨다운) 그대로, 파생 클래스가 추가 검사를 덧붙인다
+bool ULeeGameplayAbility::CanActivateIgnoringActivationGroup(const FGameplayAbilitySpecHandle Handle,
+	const FGameplayAbilityActorInfo* ActorInfo, const FGameplayTagContainer* SourceTags,
+	const FGameplayTagContainer* TargetTags, FGameplayTagContainer* OptionalRelevantTags) const
+{
+	if (!ActorInfo || !ActorInfo->AbilitySystemComponent.IsValid())
+	{
+		return false;
+	}
+
+	return Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags);
 }
 
 void ULeeGameplayAbility::SetCanBeCanceled(bool bCanBeCanceled)

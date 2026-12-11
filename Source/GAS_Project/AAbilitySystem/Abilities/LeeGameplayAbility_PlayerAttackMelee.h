@@ -103,6 +103,13 @@ public:
 	 */
 	bool TryMoveCancel();
 
+	/**
+	 * 26.12.11 추가 - [로컬] 스킬 입력(InputTag.Skill.*)을 콤보 연계로 받는다.
+	 * 콤보 입력 구간이면 "다음 행동"을 그 스킬로 예약하고(좌클릭 예약을 덮어씀), 구간 밖이면 좌클릭처럼 보관했다가 구간이 열릴 때 예약한다.
+	 * 지금 발동할 수 없는 스킬(FP 부족 등)은 받지 않는다 → 기존 예약이 그대로 남는다.
+	 */
+	virtual bool TryConsumeLinkInput(const FGameplayTag& InputTag) override;
+
 protected:
 	/** 26.11.26 추가 - 달리기가 취소되기 전에(ActivateAbility보다 먼저 불림) 지금 달리는 중인지 기록한다 */
 	virtual void PreActivate(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
@@ -274,6 +281,27 @@ private:
 
 	/** 현재 재생 중인 콤보 타 인덱스 (AttackDataList 기준) */
 	int32 CurrentComboIndex = 0;
+
+	// ===== 26.12.11 추가 - 콤보 중 스킬 연계 =====
+	// "다음 행동"은 하나뿐이다: 다음 타(bComboInputQueued) 또는 스킬(QueuedSkillInputTag). 마지막 입력이 다른 쪽을 지운다.
+
+	/** 구간 안에서 예약된 스킬의 입력 태그 — 전환 노티파이에서 소비 (비어 있으면 스킬 예약 없음) */
+	FGameplayTag QueuedSkillInputTag;
+
+	/** 구간 밖에서 눌린 스킬 입력 보관 — 다음 구간이 열리는 순간 예약으로 승격 */
+	FGameplayTag BufferedSkillInputTag;
+
+	/** 입력 태그로 스킬 스펙을 찾고, 활성화 그룹을 뺀 발동 검사(태그·FP·스킬 데이터)를 통과하면 true */
+	bool FindLinkableSkill(const FGameplayTag& InputTag, FGameplayAbilitySpecHandle& OutSkillHandle) const;
+
+	/**
+	 * 전환 시점에 예약된 스킬로 연계한다. 발동 가능하면 평타를 먼저 끝내고(서버에 종료 복제) 스킬을 일반 경로로 발동한다.
+	 * 발동할 수 없으면 예약만 지우고 평타는 그대로 둔다. 연계했으면 true
+	 */
+	bool TryLinkToSkill();
+
+	/** 스킬 예약·보관 초기화 */
+	void ClearSkillLinkState();
 
 	// ===== 26.11.16 추가 - 차지(홀드) 공격 =====
 

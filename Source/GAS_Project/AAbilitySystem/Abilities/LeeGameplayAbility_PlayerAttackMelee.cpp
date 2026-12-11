@@ -130,6 +130,7 @@ void ULeeGameplayAbility_PlayerAttackMelee::ResetComboState()
 	bBufferedInput = false;
 	bTransitioningCombo = false;
 	CurrentComboIndex = 0;
+	ClearSkillLinkState();
 }
 
 // ComboWindowOpen/Close/Transition 이벤트 대기 Task 등록 (어빌리티당 1회, 각 타 몽타주가 같은 태그로 계속 발사)
@@ -208,6 +209,14 @@ void ULeeGameplayAbility_PlayerAttackMelee::OnComboWindowOpen(FGameplayEventData
 		bBufferedInput = false;
 		bComboInputQueued = true;
 	}
+
+	// 26.12.11 추가 - 구간 밖에서 눌러 둔 스킬 입력도 이 순간 예약으로 승격 (좌클릭 보관과는 마지막 입력 하나만 남아 있다)
+	if (BufferedSkillInputTag.IsValid())
+	{
+		QueuedSkillInputTag = BufferedSkillInputTag;
+		BufferedSkillInputTag = FGameplayTag();
+		UE_LOG(LogLee, Log, TEXT("[Skill] %s 보관한 스킬 입력 예약 %s Index=%d"), GetComboNetRole(this), *QueuedSkillInputTag.ToString(), CurrentComboIndex);
+	}
 }
 
 // 콤보 입력 허용 구간 종료 — 서버·로컬 클라이언트 각자. 창만 닫고 예약(큐)은 유지한다
@@ -240,11 +249,15 @@ void ULeeGameplayAbility_PlayerAttackMelee::OnComboInputPressed(float TimeWaited
 	{
 		// 실제 전환은 전환 노티파이(OnComboTransition)에서 실행 — 여기서는 예약만
 		bComboInputQueued = true;
+		// 26.12.11 추가 - 다음 행동은 하나뿐: 좌클릭이 마지막 입력이면 스킬 예약을 지운다
+		QueuedSkillInputTag = FGameplayTag();
 	}
 	else if (bFirstWindowOpened)
 	{
 		// 첫 윈도우가 한 번 열린 뒤에만 선입력 허용 → OnComboWindowOpen에서 예약으로 승격
 		bBufferedInput = true;
+		// 26.12.11 추가 - 보관도 마지막 입력 하나만 남긴다
+		BufferedSkillInputTag = FGameplayTag();
 	}
 	// else: 첫 콤보 윈도우가 열리기 전 입력 = 어빌리티를 활성화시킨 그 클릭 → 무시(콤보로 세지 않음)
 }
@@ -263,7 +276,13 @@ void ULeeGameplayAbility_PlayerAttackMelee::OnComboTransition(FGameplayEventData
 // 큐에 예약된 입력이 있으면 다음 타로 전환 — 전환 노티파이에서만 호출
 void ULeeGameplayAbility_PlayerAttackMelee::AdvanceComboIfQueued()
 {
-	UE_LOG(LogLee, Log, TEXT("[Combo] %s 전환 노티파이 Index=%d Queued=%d"), GetComboNetRole(this), CurrentComboIndex, bComboInputQueued);
+	UE_LOG(LogLee, Log, TEXT("[Combo] %s 전환 노티파이 Index=%d Queued=%d Skill=%s"), GetComboNetRole(this), CurrentComboIndex, bComboInputQueued, *QueuedSkillInputTag.ToString());
+
+	// 26.12.11 추가 - 다음 행동이 스킬이면 다음 타 대신 스킬로 연계 (예약은 직접 조종하는 쪽에만 있다)
+	if (QueuedSkillInputTag.IsValid() && TryLinkToSkill())
+	{
+		return;
+	}
 
 	if (!bComboInputQueued)
 	{
@@ -308,6 +327,7 @@ void ULeeGameplayAbility_PlayerAttackMelee::PlayComboAttack(int32 Index)
 	bComboWindowOpen = false;
 	bComboInputQueued = false;
 	bBufferedInput = false;
+	ClearSkillLinkState();	// 26.12.11 추가 - 스킬 예약·보관도 타가 바뀌면 지운다
 
 	// 이전 몽타주가 중단되며 OnMontageInterrupted가 불리지만, 콤보 전환이므로 어빌리티를 끝내면 안 된다
 	bTransitioningCombo = true;
@@ -396,6 +416,9 @@ void ULeeGameplayAbility_PlayerAttackMelee::EndAbility(const FGameplayAbilitySpe
 		RemoteComboAdvanceHandle.Reset();
 	}
 
+	// 26.12.11 추가 - 남은 스킬 예약·보관 정리 (피격·사망·무기 교체·이동 취소·연계 모두 여기를 지난다)
+	ClearSkillLinkState();
+
 	// 26.11.16 추가 - 차지 타이머 정리 + 원격 차지 신호 구독 해제
 	ResetChargeState();
 	if (RemoteChargeReleaseHandle.IsValid())
@@ -440,7 +463,8 @@ bool ULeeGameplayAbility_PlayerAttackMelee::TryMoveCancel()
 	}
 
 	// 콤보가 우선 — 다음 타가 예약됐거나 전환 중이면 끊지 않는다. 차지 중(몽타주 정지)에도 끊지 않는다
-	if (bComboInputQueued || bTransitioningCombo || bCharging)
+	// 26.12.11 수정 - 스킬이 예약돼 있어도 끊지 않는다
+	if (bComboInputQueued || QueuedSkillInputTag.IsValid() || bTransitioningCombo || bCharging)
 	{
 		return false;
 	}
@@ -454,6 +478,104 @@ bool ULeeGameplayAbility_PlayerAttackMelee::TryMoveCancel()
 	UE_LOG(LogLee, Log, TEXT("[Combo] %s 방향키 이동 취소 Index=%d BlendOut=%.2f"), GetComboNetRole(this), CurrentComboIndex, MoveCancelBlendOutTime);
 	ASC->CurrentMontageStop(MoveCancelBlendOutTime);
 	return true;
+}
+
+// 26.12.11 추가 - [로컬] 스킬 입력을 콤보 연계로 받는다. 구간 안이면 예약, 구간 밖이면 보관. 지금 못 쓰는 스킬은 받지 않는다
+bool ULeeGameplayAbility_PlayerAttackMelee::TryConsumeLinkInput(const FGameplayTag& InputTag)
+{
+	const FGameplayAbilityActorInfo* ActorInfo = GetCurrentActorInfo();
+	if (!IsActive() || !ActorInfo || !ActorInfo->IsLocallyControlled())
+	{
+		return false;
+	}
+
+	// FP 부족·피격 중 등으로 지금 발동할 수 없는 스킬은 예약하지 않는다 → 이미 예약된 다음 타를 덮어쓰지 않는다
+	FGameplayAbilitySpecHandle SkillHandle;
+	if (!FindLinkableSkill(InputTag, SkillHandle))
+	{
+		UE_LOG(LogLee, Log, TEXT("[Skill] %s 지금 쓸 수 없는 스킬 입력 %s — 예약하지 않음"), GetComboNetRole(this), *InputTag.ToString());
+		return false;
+	}
+
+	if (bComboWindowOpen)
+	{
+		// 다음 행동은 하나뿐: 스킬이 마지막 입력이면 다음 타 예약을 지운다
+		QueuedSkillInputTag = InputTag;
+		bComboInputQueued = false;
+		UE_LOG(LogLee, Log, TEXT("[Skill] %s 스킬 연계 예약 %s Index=%d"), GetComboNetRole(this), *InputTag.ToString(), CurrentComboIndex);
+	}
+	else
+	{
+		// 좌클릭과 달리 첫 구간 전에도 보관한다 (좌클릭의 제한은 평타를 켠 클릭을 콤보로 세지 않기 위한 것이라 다른 키와는 무관)
+		BufferedSkillInputTag = InputTag;
+		bBufferedInput = false;
+		UE_LOG(LogLee, Log, TEXT("[Skill] %s 스킬 입력 보관 %s Index=%d"), GetComboNetRole(this), *InputTag.ToString(), CurrentComboIndex);
+	}
+	return true;
+}
+
+// 26.12.11 추가 - 입력 태그가 붙은 스킬 스펙을 찾아, 활성화 그룹을 뺀 발동 검사를 통과하는지 확인한다
+bool ULeeGameplayAbility_PlayerAttackMelee::FindLinkableSkill(const FGameplayTag& InputTag, FGameplayAbilitySpecHandle& OutSkillHandle) const
+{
+	const UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+	const FGameplayAbilityActorInfo* ActorInfo = GetCurrentActorInfo();
+	if (!ASC || !ActorInfo || !InputTag.IsValid())
+	{
+		return false;
+	}
+
+	for (const FGameplayAbilitySpec& Spec : ASC->GetActivatableAbilities())
+	{
+		if (!Spec.Ability || Spec.IsActive() || !Spec.GetDynamicSpecSourceTags().HasTagExact(InputTag))
+		{
+			continue;
+		}
+
+		// 엔진의 발동 경로처럼 인스턴스가 있으면 인스턴스, 없으면 CDO로 검사한다
+		const ULeeGameplayAbility* Skill = Cast<ULeeGameplayAbility>(Spec.GetPrimaryInstance() ? Spec.GetPrimaryInstance() : Spec.Ability.Get());
+		if (Skill && Skill->CanActivateIgnoringActivationGroup(Spec.Handle, ActorInfo))
+		{
+			OutSkillHandle = Spec.Handle;
+			return true;
+		}
+	}
+	return false;
+}
+
+// 26.12.11 추가 - 전환 시점 스킬 연계. 평타를 끝내기 전에 스킬이 나갈 수 있는지 먼저 확인해, 실패해도 평타는 끊기지 않게 한다
+bool ULeeGameplayAbility_PlayerAttackMelee::TryLinkToSkill()
+{
+	const FGameplayTag SkillInputTag = QueuedSkillInputTag;
+	QueuedSkillInputTag = FGameplayTag();
+
+	const FGameplayAbilityActorInfo* ActorInfo = GetCurrentActorInfo();
+	UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+	FGameplayAbilitySpecHandle SkillHandle;
+	if (!ActorInfo || !ActorInfo->IsLocallyControlled() || !ASC || !FindLinkableSkill(SkillInputTag, SkillHandle))
+	{
+		UE_LOG(LogLee, Log, TEXT("[Skill] %s 스킬 연계 실패 %s — 평타 유지 Index=%d"), GetComboNetRole(this), *SkillInputTag.ToString(), CurrentComboIndex);
+		return false;
+	}
+
+	UE_LOG(LogLee, Log, TEXT("[Skill] %s 스킬 연계 %s Index=%d"), GetComboNetRole(this), *SkillInputTag.ToString(), CurrentComboIndex);
+
+	// 1) 평타를 먼저 끝낸다. 평타와 스킬은 둘 다 Exclusive_Blocking이라 동시에 켜질 수 없다.
+	//    게스트는 종료가 서버로 복제되고(ServerEndAbility), 이어지는 스킬 발동 요청(ServerTryActivateAbility)과 같은 순서로 도착한다
+	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, /*bReplicateEndAbility*/true, /*bWasCancelled*/false);
+
+	// 2) 활성화 그룹이 비었으므로 스킬은 평소와 같은 경로로 발동한다 (서버는 평소 발동 검사로 판정)
+	if (!ASC->TryActivateAbility(SkillHandle))
+	{
+		UE_LOG(LogLee, Warning, TEXT("[Skill] 스킬 연계 발동 실패 %s (사전 검사 뒤 상태가 바뀜)"), *SkillInputTag.ToString());
+	}
+	return true;
+}
+
+// 26.12.11 추가 - 스킬 예약·보관 초기화
+void ULeeGameplayAbility_PlayerAttackMelee::ClearSkillLinkState()
+{
+	QueuedSkillInputTag = FGameplayTag();
+	BufferedSkillInputTag = FGameplayTag();
 }
 
 // 26.11.29 추가 - 이전 몽타주가 블렌드 아웃하는 동안 남아 있는 이동 취소 태그를 지운다.

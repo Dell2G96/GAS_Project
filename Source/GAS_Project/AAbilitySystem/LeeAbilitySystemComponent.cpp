@@ -174,7 +174,14 @@ void ULeeAbilitySystemComponent::CancelAbilitiesByFunc(TShouldCancelAbilityFunc 
 void ULeeAbilitySystemComponent::AbilityInputTagPressed(const FGameplayTag& InputTag)
 {
 	// UE_LOG(LogTemp, Warning, TEXT("AbilityInputTagPressed: %s"), *InputTag.ToString());
-	
+
+	// 26.12.11 추가 - 스킬 입력은 실행 중인 어빌리티(평타)가 먼저 받는다 (콤보 연계 예약).
+	// 받았으면 일반 발동 큐에 넣지 않는다 → 같은 입력이 예약과 일반 발동으로 두 번 처리되지 않게 한다
+	if (InputTag.MatchesTag(MyTags::Souls::InputTag_Skill) && TryRouteSkillInputToActiveAbility(InputTag))
+	{
+		return;
+	}
+
 	if (InputTag.IsValid())
 	{
 		for (const FGameplayAbilitySpec& AbilitySpec : ActivatableAbilities.Items)
@@ -189,6 +196,28 @@ void ULeeAbilitySystemComponent::AbilityInputTagPressed(const FGameplayTag& Inpu
 			}
 		}
 	}
+}
+
+// 26.12.11 추가 - 실행 중인 Lee 어빌리티에 스킬 입력을 넘긴다. 하나라도 받으면 true
+bool ULeeAbilitySystemComponent::TryRouteSkillInputToActiveAbility(const FGameplayTag& InputTag)
+{
+	ABILITYLIST_SCOPE_LOCK();
+	for (FGameplayAbilitySpec& AbilitySpec : ActivatableAbilities.Items)
+	{
+		if (!AbilitySpec.IsActive())
+		{
+			continue;
+		}
+
+		if (ULeeGameplayAbility* ActiveAbility = Cast<ULeeGameplayAbility>(AbilitySpec.GetPrimaryInstance()))
+		{
+			if (ActiveAbility->TryConsumeLinkInput(InputTag))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 void ULeeAbilitySystemComponent::AbilityInputTagReleased(const FGameplayTag& InputTag)
